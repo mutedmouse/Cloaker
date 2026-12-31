@@ -157,9 +157,9 @@ function _M.apply_to_response(skip)
   local combined = {}
   for name, value in pairs(current) do
     if not skip[name:lower()] then
-      if type(value) == "table" then
-        value = table.concat(value, ", ")
-      end
+      -- Repeated headers (several Set-Cookie lines) stay a list: joining
+      -- them with ", " produced one malformed Set-Cookie the browser reads
+      -- as a single cookie.
       table.insert(combined, { name = name, value = value })
     end
   end

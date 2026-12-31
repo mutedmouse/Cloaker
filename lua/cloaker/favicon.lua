@@ -65,12 +65,18 @@ local function build_ico()
   return icondir .. entry .. image_data
 end
 
+_M.build_ico = build_ico
+
 function _M.serve()
   local bytes = build_ico()
   ngx.header["Content-Type"] = "image/x-icon"
   ngx.header["Cache-Control"] = "no-store"
   ngx.header["Content-Length"] = #bytes
   ngx.status = 200
+  -- Same response-header rotation as every other path: without it this
+  -- location emitted nginx's real "Server: openresty/<version>" verbatim
+  -- (found auditing a real app through the stack).
+  require("cloaker.headers").randomize_response_headers()
   ngx.print(bytes)
   return ngx.exit(200)
 end

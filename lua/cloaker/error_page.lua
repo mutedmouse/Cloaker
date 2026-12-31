@@ -36,6 +36,8 @@ local STATUS_LABELS = {
   [400] = "Bad Request",
   [404] = "Not Found",
   [405] = "Method Not Allowed",
+  [408] = "Request Timeout",
+  [413] = "Payload Too Large",
   [414] = "Request-URI Too Long",
   [431] = "Request Header Fields Too Large",
   [494] = "Request Header Too Large",
@@ -45,7 +47,9 @@ local STATUS_LABELS = {
   [500] = "Internal Server Error",
   [502] = "Bad Gateway",
   [503] = "Service Unavailable",
+  [501] = "Not Implemented",
   [504] = "Gateway Timeout",
+  [505] = "HTTP Version Not Supported",
 }
 
 local function escape(s)

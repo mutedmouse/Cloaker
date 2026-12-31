@@ -22,6 +22,8 @@ local header_translate = require("cloaker.header_translate")
 local body_mod = require("cloaker.body")
 local padding = require("cloaker.padding")
 local profiles = require("cloaker.profiles")
+local app_tells = require("cloaker.app_tells")
+local favicon_mod = require("cloaker.favicon")
 
 local _M = {}
 
@@ -88,6 +90,9 @@ local function randomize_and_forward_request_headers()
       -- silently collapse to just its last value.
       if type(value) == "table" then
         value = table.concat(value, ", ")
+      end
+      if name:lower() == "cookie" then
+        value = app_tells.restore_request_cookies(value)
       end
       table.insert(real, { name = name, value = value })
     end
@@ -158,8 +163,18 @@ function _M.handle()
   -- in translated (wire) form for anything declared in
   -- profiles.header_translations -- see header_translate.lua.
   local real_response_headers = {}
+  local set_cookies
   for name, value in pairs(res.header or {}) do
-    if not DROP_HEADERS[name:lower()] then
+    local lname = name:lower()
+    if lname == "set-cookie" then
+      -- Kept as a list: joining several Set-Cookie lines with ", " (what the
+      -- generic path below does) merges them into one malformed header the
+      -- browser reads as a single cookie, silently dropping the rest.
+      set_cookies = {}
+      for _, c in ipairs(type(value) == "table" and value or { value }) do
+        table.insert(set_cookies, app_tells.alias_set_cookie(c))
+      end
+    elseif not DROP_HEADERS[lname] and not app_tells.is_scrubbed_header(lname) then
       if type(value) == "table" then
         value = table.concat(value, ", ")
       end
@@ -169,6 +184,7 @@ function _M.handle()
   for _, h in ipairs(header_translate.translate_outbound(real_response_headers)) do
     ngx.header[h.name] = h.value
   end
+  if set_cookies then ngx.header["Set-Cookie"] = set_cookies end
 
   -- Randomize/augment response headers now -- safe here because nothing
   -- has been sent to the client yet (content_by_lua hasn't printed).
@@ -176,7 +192,17 @@ function _M.handle()
   ngx.header["X-Cloaker-Profile"] = os.getenv("CLOAKER_PROFILE") or "default"
 
   local content_type = (res.header and (res.header["Content-Type"] or res.header["content-type"])) or ""
-  local new_body, hash = body_mod.process(res.body or "", content_type)
+  local resp_body = res.body or ""
+  -- Only a full 200 body: a 206 (Range) / 304 / HEAD answer must keep the
+  -- exact bytes (or none) the backend sent.
+  if res.status == 200 and method ~= ngx.HTTP_HEAD and #resp_body > 0 then
+    if app_tells.is_icon(content_type) then
+      resp_body = favicon_mod.build_ico()
+    else
+      resp_body = app_tells.chaff_static(resp_body, content_type)
+    end
+  end
+  local new_body, hash = body_mod.process(resp_body, content_type)
   if hash then
     ngx.header["X-Cloaker-Body-Hash"] = hash
   end

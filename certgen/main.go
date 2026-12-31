@@ -69,7 +69,9 @@ var keyTypes = []keyType{
 	{name: "rsa-2048", bits: 2048},
 	{name: "ec-secp384r1", ec: elliptic.P384()},
 	{name: "rsa-3072", bits: 3072},
-	{name: "ec-secp521r1", ec: elliptic.P521()},
+	// No secp521r1: Chromium (and so every Chromium-based browser) does not
+	// implement ECDSA-P521 signatures, so a handshake that landed on such a
+	// slot failed outright (found auditing a real app through a real browser).
 }
 
 type reusableKey struct {
