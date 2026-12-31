@@ -1,9 +1,45 @@
 # Protocol gateway (SSH over the TLS front)
 
+> **Status: this PR is a stopgap.** The SNI-token route and separate tunnel
+> hop described under "How it works" are not the intended shape. The
+> intended design is "Target design: designated paths" below, to be built
+> once PR #4 (which owns the files it touches) has merged.
+
 Goal: the public port shows the same thing for any protocol -- the existing
 HTTPS fronts -- until a client proves itself. Operator-owned services only.
 
-## Landing vs designated hostnames
+## Target design: designated paths (not yet built)
+The default landing stays the randomized decoy for every connection. A real
+endpoint is a designated URI path on that same landing:
+1. No stream-level SNI route. All traffic enters the normal rotating TLS
+   profiles (rotating cert, JA4S/JARM, h2 frame randomization).
+2. The camouflage server gains an include (`/etc/cloaker/gateway/paths.conf`)
+   with `location = <secret path>`. A request there with `Upgrade: tcp`
+   is proxied (HTTP/1.1, no buffering) to a bridge; any other request to
+   that path, or to any other path, is handled by the normal decoy logic.
+3. The profiles must pass `Upgrade`/`Connection` through to camouflage, and
+   the camouflage layer must exempt the tunnel location from body chaff,
+   chunk/padding and header rewriting (a raw pipe, not a page).
+4. The path is encrypted inside TLS, so unlike the SNI token nothing in
+   cleartext distinguishes a gateway connection from any other visit.
+
+Why this retires the fixed-TLS-shape tell: today a token holder reaches a
+dedicated hop whose cert and JA4S/JARM never rotate. In the path design
+there is no such hop; the TLS layer a prober sees is the same rotating set
+of fronts for everyone, so there is nothing fixed to compare.
+
+Protocols that cannot carry a path (raw SSH, raw SIP) are not hidden by
+either design; they must be wrapped by a client shim, and the shim always
+speaks HTTP, so it always can carry the path. Path selection is therefore
+no weaker than hostname selection for any wrapped protocol. SNI is visible
+either way; the path is not.
+
+Open items before building: Upgrade passthrough in `tls/profiles/*.conf`
+(h2 ALPN clients cannot Upgrade, so the shim must offer only http/1.1),
+exempting the tunnel location from the Lua body/padding pipeline, secret
+rotation and rate limiting on the path.
+
+## Landing vs designated hostnames (stopgap, this PR)
 The default landing (every connection whose SNI is not a designated
 hostname, including no SNI/IP-direct) is untouched: the randomized decoy
 fronts. Real services live on designated hostnames only; `gen.sh` takes an
