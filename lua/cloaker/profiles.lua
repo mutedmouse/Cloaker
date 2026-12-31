@@ -180,9 +180,17 @@ _M.ua_families = {
 }
 
 
--- Pool of page-title replacements for the <title> randomizer.
-_M.titles = {
-  "Home", "Welcome", "Dashboard", "Portal", "Service Status",
+-- Page-title randomization (lua/cloaker/title.lua), combinatorial rather
+-- than a handful of fixed whole strings: a base word combined with an
+-- optional suffix, so the realistic ("legit") category alone already
+-- covers a meaningfully larger space than picking one of 5 fixed titles.
+_M.title_bases = {
+  "Home", "Welcome", "Dashboard", "Portal", "Service Status", "Overview",
+  "Console", "Workspace", "Control Panel", "Account", "Admin",
+}
+
+_M.title_suffixes = {
+  "", " - Login", " | Sign In", " - Beta", " v2", " (Preview)",
 }
 
 -- Bidirectional header key/value translation ("Babel" layer, see

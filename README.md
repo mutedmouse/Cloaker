@@ -26,7 +26,7 @@ scrambled.
 | L7 response | HTTP header names/casing/order, decoy headers | `lua/cloaker/headers.lua` |
 | L7 request + response | Tracked-header integrity, opportunistic-fingerprinting chaff, header-count/order randomization | `lua/cloaker/header_chaff.lua`, `lua/cloaker/proxy.lua` |
 | L7 request + response | Header key/value translation (round-trip, wire form never the real one) | `lua/cloaker/header_translate.lua` |
-| L7 response | `<title>` text | `lua/cloaker/title.lua` |
+| L7 response | `<title>` text: combinatorial plausible titles, or full-Unicode garbage | `lua/cloaker/title.lua` |
 | L7 response | Body chaff flooding -- size + hash vary every request (critical fields tracked, never touched) | `lua/cloaker/body.lua` |
 | L7 request (egress/upstream) | `User-Agent`: seeded browser/OS families, randomized version permutations | `lua/cloaker/useragent.lua` |
 | L7 | Response wire chunk-boundary randomization (count/size vary per request) | `lua/cloaker/padding.lua` |

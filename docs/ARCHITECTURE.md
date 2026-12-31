@@ -406,6 +406,36 @@ use case) produced 20 distinct strings, every declared family
 represented, each one a plausible real-world UA -- not just "20 random
 byte strings," confirmed by reading them.
 
+## Title randomization (`lua/cloaker/title.lua`)
+
+Same two-category split as `header_chaff.lua`'s garbage-vs-legit model,
+applied to `<title>`: roughly half the time, a combinatorial but still
+plausible title (`profiles.title_bases` x `profiles.title_suffixes` --
+11 bases x 6 suffixes, a meaningfully larger space than the previous 5
+fixed whole strings); the rest of the time, full-Unicode garbage text
+(`core.random_unicode_string`), per Andrew's "rand everything... across
+all chameleon methods." Page-title text isn't parsed or depended on by
+anything, the same way a garbage header value isn't, so it's a safe
+place for unrestricted Unicode chaff.
+
+One real correctness issue caught before it ever reached the live stack
+(same class of bug as `body.lua`'s HTML-comment hyphen exclusion):
+`core.random_codepoint` legitimately produces `<`, `>`, and `&` -- all
+ordinary printable ASCII, none of them excluded controls or surrogates.
+Inserted unescaped into `<title>...</title>`, any of those is read as
+HTML markup, not plain text: `<`/`>` risk malformed or early-closed
+tags, `&` risks being read as the start of a character reference. Fixed
+by HTML-escaping (`&` / `<` / `>`) whichever title was chosen,
+unconditionally, before insertion -- a structural risk eliminated rather
+than left merely unlikely. A no-op for `plausible_title()`, whose pools
+contain none of those characters anyway.
+
+Verified live: 40 consecutive requests, inspecting the raw decoded
+`<title>` text of every one -- no unescaped `<`, `>`, or bare `&`
+anywhere, and roughly half plausible / half full-Unicode garbage titles
+(including real multi-byte CJK and supplementary-plane codepoints, not
+just Latin). Full regression suite still passes.
+
 ## Request flow (one connection)
 
 1. TCP SYN lands on the `stream{}` listener (`stream/stream.conf`).
