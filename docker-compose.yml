@@ -1,0 +1,189 @@
+services:
+  demo-backend:
+    build: ./demo-backend
+    networks: [cloaker]
+
+  # Shared camouflage layer: header/body/favicon/title/padding Lua logic.
+  # Every TLS profile proxies here after terminating its own handshake, so
+  # L7 camouflage is identical regardless of which TLS profile answered.
+  camouflage:
+    image: openresty/openresty:alpine
+    volumes:
+      - ./nginx/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ./lua:/etc/nginx/lua:ro
+    environment:
+      - CLOAKER_PROFILE=shared
+      # Example only, left unset by default: a comma-separated list of
+      # header names this deployment must forward untouched end to end
+      # (e.g. an API key a real backend requires) -- see
+      # lua/cloaker/header_chaff.lua. Uncomment and edit for your own
+      # backend's real required headers:
+      # - CLOAKER_TRACKED_HEADERS=X-Api-Key
+      # Body chaff flooding defaults (0-20 blocks, up to 512 bytes each)
+      # are active out of the box -- see lua/cloaker/body.lua. Uncomment
+      # to tune the volume for a specific deployment/test:
+      # - CLOAKER_BODY_CHAFF_MAX=20
+      # - CLOAKER_BODY_CHAFF_BLOCK_BYTES_MAX=512
+      # Wire chunk-boundary randomization defaults (64-2048 bytes/chunk)
+      # are active out of the box -- see lua/cloaker/padding.lua:
+      # - CLOAKER_CHUNK_SIZE_MIN=64
+      # - CLOAKER_CHUNK_SIZE_MAX=2048
+      # Meta-tag chaff defaults (0-6 chaff <meta> tags) are active out of
+      # the box -- see lua/cloaker/meta_chaff.lua. Example only, left
+      # unset by default: a comma-separated list of meta names (e.g.
+      # viewport, charset) this deployment's real page behavior depends
+      # on, that must never have their value replaced or be used as a
+      # chaff name. Unset means nothing is exempt -- every meta tag's
+      # value is fair game, including viewport/charset:
+      # - CLOAKER_META_TRACKED=viewport,charset
+      # - CLOAKER_META_CHAFF_MAX=6
+    depends_on: [demo-backend]
+    networks: [cloaker]
+
+  # Continuously generates and churns the TLS certificate pool each
+  # profile's ssl_certificate_by_lua_block picks from (see
+  # lua/cloaker/cert_pool.lua, docs/ARCHITECTURE.md). Replaces the old
+  # one-shot scripts/rotate_certs.sh: instead of batch-regenerating a
+  # static pool that needed a restart to pick up, this runs forever,
+  # expiring and refilling individual slots on its own schedule. The
+  # healthcheck is load-bearing: profile-a/b/c's `ssl_certificate`
+  # directive needs their static fallback cert file to exist the moment
+  # nginx starts, and certgen writes that synchronously before anything
+  # else -- `depends_on: condition: service_healthy` below makes sure
+  # that's already happened before the profile containers start.
+  certgen:
+    build: ./certgen
+    volumes:
+      - ./tls/certs:/etc/cloaker/certs
+    networks: [cloaker]
+    # Internal-only hire endpoint (see certgen/main.go's serveHireEndpoint):
+    # cert_pool.lua calls POST certgen:8090/hire the instant it retires a
+    # slot, so the replacement is minted immediately rather than waiting
+    # for the self-heal tick. No `ports:` -- never reachable from the host,
+    # only from other containers on this compose network, by service name.
+    expose: ["8090"]
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /etc/cloaker/certs/profile-a/fullchain.pem && test -f /etc/cloaker/certs/profile-b/fullchain.pem && test -f /etc/cloaker/certs/profile-c/fullchain.pem"]
+      interval: 2s
+      retries: 20
+
+  profile-a:
+    image: openresty/openresty:alpine
+    volumes:
+      - ./tls/profiles/profile-a.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ./tls/certs/profile-a:/etc/cloaker/certs/profile-a
+      - ./lua:/etc/nginx/lua:ro
+    depends_on:
+      camouflage:
+        condition: service_started
+      certgen:
+        condition: service_healthy
+    networks: [cloaker]
+
+  profile-b:
+    image: openresty/openresty:alpine
+    volumes:
+      - ./tls/profiles/profile-b.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ./tls/certs/profile-b:/etc/cloaker/certs/profile-b
+      - ./lua:/etc/nginx/lua:ro
+    depends_on:
+      camouflage:
+        condition: service_started
+      certgen:
+        condition: service_healthy
+    networks: [cloaker]
+
+  profile-c:
+    image: openresty/openresty:alpine
+    volumes:
+      - ./tls/profiles/profile-c.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ./tls/certs/profile-c:/etc/cloaker/certs/profile-c
+      - ./lua:/etc/nginx/lua:ro
+    depends_on:
+      camouflage:
+        condition: service_started
+      certgen:
+        condition: service_healthy
+    networks: [cloaker]
+
+  # L4 front door: the only service exposed to the host. Routes each
+  # connection to one of the TLS profiles via ssl_preread (no TLS
+  # termination at this layer), so a fingerprint scan against :8443 sees a
+  # distribution of JARM/JA4S values across repeated connections.
+  stream-router:
+    image: openresty/openresty:alpine
+    volumes:
+      - ./stream/stream.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+    ports:
+      - "8443:8443"
+    depends_on: [profile-a, profile-b, profile-c]
+    networks: [cloaker]
+
+  # Per-connection JA4T rotation: rewrites the TCP option *order* on every
+  # outgoing SYN-ACK from stream-router (the only container whose TCP
+  # handshakes a client/scanner ever sees). This is not an nginx feature --
+  # the kernel's TCP stack builds and sends the SYN-ACK before nginx even
+  # accepts the connection -- so it's a small privileged NFQUEUE sidecar
+  # instead. See tcpfp/ja4t_mangler.py for the safety model (reorders
+  # options only, never changes a negotiated value).
+  #
+  # `network_mode: "service:stream-router"` is load-bearing: an iptables
+  # OUTPUT rule only applies within the network namespace it's installed
+  # in, so this container must share stream-router's namespace rather
+  # than get its own on the `cloaker` network (hence no `networks:` or
+  # `ports:` here -- both come from stream-router).
+  ja4t-mangler:
+    build: ./tcpfp
+    network_mode: "service:stream-router"
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    environment:
+      - CLOAKER_JA4T_PORT=8443
+      # IP TTL randomization defaults (32-127, a safe-delivery floor plus
+      # a plausible-OS ceiling) are active out of the box -- see
+      # tcpfp/ja4t_mangler.py. The new TTL is the packet's own observed
+      # TTL plus/minus CLOAKER_TTL_JITTER_MAX (default 16), clamped into
+      # this range -- not an independent draw. Uncomment to tune for a
+      # specific deployment/test:
+      # - CLOAKER_TTL_MIN=32
+      # - CLOAKER_TTL_MAX=127
+      # - CLOAKER_TTL_JITTER_MAX=16
+    depends_on: [stream-router]
+
+  # Outbound/egress JA4 rotation: a CONNECT-terminating forward proxy that
+  # any component needing to make outbound HTTPS calls (health pings,
+  # callbacks, outbound probes) routes through, so those connections don't
+  # all share one fixed client TLS fingerprint. It re-originates each
+  # outbound TLS handshake itself using uTLS, picking a random real-browser
+  # ClientHello shape (Chrome/Firefox/Safari/iOS/Edge/randomized) per
+  # connection -- see egress/main.go and docs/FINGERPRINTING.md.
+  #
+  # Deliberately NOT published to the host: this is an internal HTTP
+  # CONNECT proxy backed by its own MITM CA, so exposing it externally
+  # would hand out an open proxy. It's only reachable from other
+  # containers on the `cloaker` network. The CA it generates on first run
+  # is a throwaway research/test CA (see docs/FINGERPRINTING.md), persisted
+  # in the `egress-ca` volume only so it survives a container restart
+  # without regenerating (and re-breaking trust for anything that cached
+  # it) on every `docker compose up`.
+  # Header tracking/chaff env vars below are examples only, left unset by
+  # default -- same convention as the camouflage service: a true no-op
+  # until an operator opts in. Key/value translation is declared in code
+  # (egress/header_policy.go's egressHeaderTranslations), not env vars,
+  # since it needs structured wire-key lists, not just names.
+  #   environment:
+  #     - CLOAKER_EGRESS_TRACKED_HEADERS=X-Api-Key
+  #     - CLOAKER_EGRESS_HEADER_CHAFF_MAX=6
+  egress:
+    build: ./egress
+    volumes:
+      - egress-ca:/etc/cloaker/egress-ca
+    networks: [cloaker]
+
+networks:
+  cloaker:
+    driver: bridge
+
+volumes:
+  egress-ca:

@@ -1,0 +1,8 @@
+.env
+tls/certs/
+*.pem
+*.key
+__pycache__/
+*.pyc
+egress/egress-gateway
+/egress/egress
