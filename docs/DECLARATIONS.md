@@ -82,6 +82,24 @@ CA, same as any other outbound TLS-inspecting proxy:
   own call still arrives exactly as it expects, while JA4, User-Agent,
   and everything undeclared rotates per connection.
 
+**A command-line client such as wget or curl** works the same way:
+`https_proxy=http://egress:8888 wget --ca-certificate=egress-ca.crt URL`.
+What the destination then sees instead of the tool:
+
+* `User-Agent` is replaced with a browser string that matches the
+  ClientHello the gateway chose for that connection (a Chrome 133 hello
+  claims Chrome 133, a Firefox 65 hello claims Firefox 65). It stays as
+  the client sent it when the manifest pins `user_agent`, declares
+  `User-Agent` passthrough for that host, or `CLOAKER_EGRESS_UA=keep`.
+* The proxy-hop headers (`Proxy-Connection`, `Proxy-Authorization`) are
+  removed, and the remaining header lines go out in a random order, for
+  plain `http://` URLs as well as HTTPS.
+* Headers you declare for the host (an API key, your own client marker)
+  arrive unchanged.
+* Still tool-shaped: `Accept: */*` and `Accept-Encoding: identity` are
+  left alone, because changing the encoding would break clients that
+  cannot decode it.
+
 Verified live (container-to-container, real external hosts, temporary
 debug logging reverted before commit): a passthrough header declared for
 one host arrived byte-identical; the same header name declared `mask`

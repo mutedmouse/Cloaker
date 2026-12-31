@@ -218,9 +218,8 @@ func relayOverFreshUTLSConn(req *http.Request, sniHost, targetHostPort string, c
 	// tracked-header preservation, chaff, and key/value translation (see
 	// header_policy.go): this is "things we originated," in Andrew's
 	// framing, hidden/chaffed from the real destination's view.
-	applyOutboundHeaderPolicy(req.Header, sniHost)
-	req.RequestURI = ""
-	if err := req.Write(uConn); err != nil {
+	prepareOutbound(req, sniHost, helloID)
+	if err := writeRequestShuffled(uConn, req); err != nil {
 		return err
 	}
 
@@ -273,18 +272,35 @@ func handlePlainForward(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this gateway only accepts CONNECT or absolute-URI forward-proxy requests", http.StatusBadRequest)
 		return
 	}
+	host := r.URL.Hostname()
+	port := r.URL.Port()
+	if port == "" {
+		port = "80"
+	}
 
 	outReq := r.Clone(r.Context())
-	outReq.RequestURI = ""
 	removeHopByHopHeaders(outReq.Header)
+	outReq.Header.Set("Connection", "close")
+	prepareOutbound(outReq, host, randomBaseHello())
 
-	resp, err := http.DefaultTransport.RoundTrip(outReq)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, port), 10*time.Second)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer conn.Close()
+	if err := writeRequestShuffled(conn, outReq); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), outReq)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 
+	applyInboundHeaderPolicy(resp.Header, host)
 	removeHopByHopHeaders(resp.Header)
 	for k, vs := range resp.Header {
 		for _, v := range vs {

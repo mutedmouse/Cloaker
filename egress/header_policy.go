@@ -350,3 +350,7 @@ func filterHeaderPairs(pairs []headerPair) []headerPair {
 	}
 	return out
 }
+
+func shuffleLines(lines []string) {
+	rand.Shuffle(len(lines), func(i, j int) { lines[i], lines[j] = lines[j], lines[i] })
+}
