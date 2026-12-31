@@ -65,9 +65,13 @@ this codebase, remember this.
 
 ## Verified live
 
-Container-to-container against the real stack (stock OpenResty, not yet
-re-verified against the h2-patched build -- see Limits): with
-`CLOAKER_DECOY_LANDING=1` and a manifest declaring one known client,
+Container-to-container against the real stack, running the actual
+h2-patched OpenResty image (`docker/openresty-h2-patched`, the only
+Dockerfile this repo builds `camouflage`/`profile-*`/`stream-router`
+from -- confirmed via `openresty -V` matching that Dockerfile's
+configure line and the image's build timestamp matching this session's
+own `docker compose build camouflage`): with `CLOAKER_DECOY_LANDING=1`
+and a manifest declaring one known client,
 - an unrecognized request (no header, or the wrong value) got the decoy:
   `text/html`, a persona body, and the real backend's `/api/status`
   content never appeared anywhere in the response;
@@ -89,9 +93,6 @@ normal case-insensitive table.
 
 ## Limits worth knowing
 
-- Not yet re-verified against the h2-patched OpenResty image (only stock
-  OpenResty, to keep this session's build time down) -- nothing in this
-  path touches HTTP/2 framing, but it hasn't been checked there directly.
 - `known_clients` matching is header-only (name + exact/prefix value),
   literal comparisons, no regex -- deliberately, so a rule can't be
   tricked into matching something it didn't name. A richer shape
