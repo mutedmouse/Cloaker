@@ -43,9 +43,10 @@
 --    default -- CLOAKER_DECOY_LANDING) recognizes a request as one of
 --    the application's own known API clients/sessions rather than an
 --    unknown visitor. A rule is one requirement, or {"all": [...]} where
---    every requirement must hold, in any order. A requirement is a header
---    plus exactly one of "equals" (exact value), "prefix", or
---    "present": true (the header just has to be there). A request matches
+--    every requirement must hold, in any order. A requirement is one of:
+--    header + "equals"/"prefix" (name and value), header + "present": true
+--    (name alone), or "equals"/"prefix" with no header (value alone: any
+--    header may carry it). A request matches
 --    if ANY rule is satisfied. No regex/pattern
 --    matching -- keeping this to literal comparisons means a rule can
 --    never be tricked into matching something it didn't name. With no
@@ -205,7 +206,11 @@ function _M.validate(m)
     local requires, seen = {}, {}
     for j, r in ipairs(reqs_in) do
       local rp = k.all and (p .. ".all[" .. j .. "]") or p
-      if type(r) ~= "table" or not is_token(r.header) then
+      if type(r) ~= "table" then
+        return shallow_error(rp, "must be an object")
+      end
+      local has_header = r.header ~= nil
+      if has_header and not is_token(r.header) then
         return shallow_error(rp .. ".header", "must be a valid header name")
       end
       local has_equals = type(r.equals) == "string"
@@ -214,16 +219,21 @@ function _M.validate(m)
       if (has_equals and 1 or 0) + (has_prefix and 1 or 0) + (has_present and 1 or 0) ~= 1 then
         return shallow_error(rp, 'must set exactly one of "equals", "prefix" or "present": true')
       end
+      if has_present and not has_header then
+        return shallow_error(rp .. ".header", '"present" needs a header name')
+      end
       local value = r.equals or r.prefix
       if value and (#value == 0 or #value > MAX_KNOWN_VALUE_LEN) then
         return shallow_error(rp .. (has_equals and ".equals" or ".prefix"),
           "must be 1.." .. MAX_KNOWN_VALUE_LEN .. " characters")
       end
-      local lname = r.header:lower()
-      if seen[lname] then
-        return shallow_error(rp .. ".header", "listed twice in one rule")
+      if has_header then
+        local lname = r.header:lower()
+        if seen[lname] then
+          return shallow_error(rp .. ".header", "listed twice in one rule")
+        end
+        seen[lname] = true
       end
-      seen[lname] = true
       table.insert(requires, {
         header = r.header,
         equals = has_equals and r.equals or nil,
@@ -302,17 +312,35 @@ end
 -- True if the request satisfies ANY declared known_clients rule. A rule is
 -- a list of requirements that must ALL hold, in any order: the header is
 -- present (`present`), or carries the exact value (`equals`) or prefix
--- (`prefix`). Pure/injectable so this is testable without ngx.
+-- (`prefix`); a requirement with no header name is met by any header
+-- carrying that value. Pure/injectable so this is testable without ngx.
+local function value_hits(req, v)
+  if type(v) ~= "string" then return false end
+  if req.present then return true end
+  if req.equals then return v == req.equals end
+  return v:sub(1, #req.prefix) == req.prefix
+end
+
 function _M.is_known_client(normalized, headers)
   for _, rule in ipairs(normalized.known_clients or {}) do
     local ok = true
     for _, req in ipairs(rule.requires) do
-      local v = headers[req.header]
-      if type(v) == "table" then v = v[1] end -- repeated header: check the first
-      local hit = type(v) == "string"
-        and (req.present
-          or (req.equals and v == req.equals)
-          or (req.prefix and v:sub(1, #req.prefix) == req.prefix))
+      local hit = false
+      if req.header then
+        local v = headers[req.header]
+        if type(v) == "table" then v = v[1] end -- repeated header: check the first
+        hit = value_hits(req, v)
+      else
+        -- value alone: any header may carry it
+        for _, v in pairs(headers) do
+          if type(v) == "table" then
+            for _, vv in ipairs(v) do if value_hits(req, vv) then hit = true; break end end
+          elseif value_hits(req, v) then
+            hit = true
+          end
+          if hit then break end
+        end
+      end
       if not hit then ok = false; break end
     end
     if ok then return true end

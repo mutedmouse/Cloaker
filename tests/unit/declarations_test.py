@@ -150,4 +150,20 @@ local n = D.validate(__decode([[{"version":1,"known_clients":[{"all":[{"header":
 return D.is_known_client(n, { C = "x" }) and not D.is_known_client(n, { A = "1" })
 '''))
 
+# known_clients: value alone (any header name)
+check("known_clients: value-alone valid", ok({"version":1,"known_clients":[{"equals":"tok-77"}]}))
+check("known_clients: present without a header rejected", bad({"version":1,"known_clients":[{"present":True}]}))
+check("known_clients: value alone matches under any header", run('''
+local n = D.validate(__decode([[{"version":1,"known_clients":[{"all":[{"equals":"tok-77"},{"header":"X-A","present":true}]}]}]]))
+return D.is_known_client(n, { ["X-Whatever"]="tok-77", ["X-A"]="1" })
+  and D.is_known_client(n, { ["Other"]="tok-77", ["X-A"]="1" })
+  and D.is_known_client(n, { ["Other"]={"nope","tok-77"}, ["X-A"]="1" })
+  and not D.is_known_client(n, { ["Other"]="tok-78", ["X-A"]="1" })
+  and not D.is_known_client(n, { ["Other"]="tok-77" })
+'''))
+check("known_clients: value-alone prefix", run('''
+local n = D.validate(__decode([[{"version":1,"known_clients":[{"prefix":"eng-"}]}]]))
+return D.is_known_client(n, { ["Zed"]="eng-9" }) and not D.is_known_client(n, { ["Zed"]="ops-9" })
+'''))
+
 print("all passed")

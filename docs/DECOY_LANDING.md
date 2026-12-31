@@ -14,8 +14,10 @@ Cloaker."
    behind Cloaker declares its own known clients in the same manifest as
    header policy -- a `known_clients` list. A rule is one requirement, or
    `{"all": [...]}` where every requirement must hold (any order). A
-   requirement is a header plus exactly one of `equals` (exact value),
-   `prefix`, or `"present": true` (the header just has to be there). A
+   requirement takes one of three forms: name + value (`header` with
+   `equals` or `prefix`), name alone (`header` with `"present": true`), or
+   value alone (`equals`/`prefix` with no `header`: any header may carry
+   it). A
    request matches if any rule is fully satisfied; a request missing any
    one requirement of every rule gets the decoy and goes no further.
 
@@ -28,7 +30,8 @@ Cloaker."
        { "all": [
            { "header": "X-Org-Key", "equals": "<value>" },
            { "header": "X-Dept", "prefix": "eng-" },
-           { "header": "X-Nonce", "present": true }
+           { "header": "X-Nonce", "present": true },
+           { "equals": "<value that may arrive under any header name>" }
        ] }
      ]
    }
