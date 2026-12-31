@@ -132,4 +132,38 @@ local n = D.validate(__decode([[{"version":1,"known_clients":[{"header":"X-Api-K
 return D.is_known_client(n, {}) == false
 '''))
 
+# known_clients: all-of combinations, order-agnostic, presence allowed
+ALL = '{"version":1,"known_clients":[{"all":[{"header":"X-Org-Key","equals":"k1"},{"header":"X-Dept","prefix":"eng-"},{"header":"X-Nonce","present":true}]}]}'
+check("known_clients: all-of valid", ok(json.loads(ALL)))
+check("known_clients: all-of empty rejected", bad({"version":1,"known_clients":[{"all":[]}]}))
+check("known_clients: all-of duplicate header rejected", bad({"version":1,"known_clients":[{"all":[{"header":"A","equals":"1"},{"header":"a","equals":"2"}]}]}))
+check("known_clients: present cannot combine with equals", bad({"version":1,"known_clients":[{"header":"A","equals":"1","present":True}]}))
+check("known_clients: all-of needs every header", run('''
+local n = D.validate(__decode([[%s]]))
+local full = { ["X-Nonce"]="anything", ["X-Org-Key"]="k1", ["X-Dept"]="eng-7" }
+local miss = { ["X-Org-Key"]="k1", ["X-Dept"]="eng-7" }
+local wrong = { ["X-Org-Key"]="k1", ["X-Dept"]="ops-7", ["X-Nonce"]="n9" }
+return D.is_known_client(n, full) and not D.is_known_client(n, miss) and not D.is_known_client(n, wrong)
+''' % ALL))
+check("known_clients: any one of several rules is enough", run('''
+local n = D.validate(__decode([[{"version":1,"known_clients":[{"all":[{"header":"A","equals":"1"},{"header":"B","equals":"2"}]},{"header":"C","present":true}]}]]))
+return D.is_known_client(n, { C = "x" }) and not D.is_known_client(n, { A = "1" })
+'''))
+
+# known_clients: value alone (any header name)
+check("known_clients: value-alone valid", ok({"version":1,"known_clients":[{"equals":"tok-77"}]}))
+check("known_clients: present without a header rejected", bad({"version":1,"known_clients":[{"present":True}]}))
+check("known_clients: value alone matches under any header", run('''
+local n = D.validate(__decode([[{"version":1,"known_clients":[{"all":[{"equals":"tok-77"},{"header":"X-A","present":true}]}]}]]))
+return D.is_known_client(n, { ["X-Whatever"]="tok-77", ["X-A"]="1" })
+  and D.is_known_client(n, { ["Other"]="tok-77", ["X-A"]="1" })
+  and D.is_known_client(n, { ["Other"]={"nope","tok-77"}, ["X-A"]="1" })
+  and not D.is_known_client(n, { ["Other"]="tok-78", ["X-A"]="1" })
+  and not D.is_known_client(n, { ["Other"]="tok-77" })
+'''))
+check("known_clients: value-alone prefix", run('''
+local n = D.validate(__decode([[{"version":1,"known_clients":[{"prefix":"eng-"}]}]]))
+return D.is_known_client(n, { ["Zed"]="eng-9" }) and not D.is_known_client(n, { ["Zed"]="ops-9" })
+'''))
+
 print("all passed")

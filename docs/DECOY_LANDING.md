@@ -12,16 +12,27 @@ Cloaker."
 
 1. **Recognition** (`lua/cloaker/declarations.lua`): the application
    behind Cloaker declares its own known clients in the same manifest as
-   header policy -- a `known_clients` list, each entry one header and
-   either an exact value (`equals`) or a required prefix (`prefix`). A
-   request matches if any rule's header carries a matching value.
+   header policy -- a `known_clients` list. A rule is one requirement, or
+   `{"all": [...]}` where every requirement must hold (any order). A
+   requirement takes one of three forms: name + value (`header` with
+   `equals` or `prefix`), name alone (`header` with `"present": true`), or
+   value alone (`equals`/`prefix` with no `header`: any header may carry
+   it). A
+   request matches if any rule is fully satisfied; a request missing any
+   one requirement of every rule gets the decoy and goes no further.
 
    ```json
    {
      "version": 1,
      "known_clients": [
        { "header": "X-Api-Key", "equals": "<the real value>" },
-       { "header": "X-Internal-Client", "prefix": "svc-" }
+       { "header": "X-Internal-Client", "prefix": "svc-" },
+       { "all": [
+           { "header": "X-Org-Key", "equals": "<value>" },
+           { "header": "X-Dept", "prefix": "eng-" },
+           { "header": "X-Nonce", "present": true },
+           { "equals": "<value that may arrive under any header name>" }
+       ] }
      ]
    }
    ```
@@ -93,7 +104,7 @@ normal case-insensitive table.
 
 ## Limits worth knowing
 
-- `known_clients` matching is header-only (name + exact/prefix value),
+- `known_clients` matching is header-only (name + exact/prefix value, or just presence; combinable with `all`),
   literal comparisons, no regex -- deliberately, so a rule can't be
   tricked into matching something it didn't name. A richer shape
   (method, path, multiple headers combined) isn't built; extend
