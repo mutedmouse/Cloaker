@@ -1,9 +1,19 @@
 # Protocol gateway (SSH over a designated path)
 
-Goal: the public port shows the same randomized decoy for everyone. A
-service the operator already knows about is reachable only as a data client
-on one designated, secret URI path of that same landing. Operator-owned
-services only.
+Goal: the public port shows the same thing for everyone, and a service the
+operator already knows about is reachable only as a data client on one
+designated, secret URI path of that same landing. Operator-owned services
+only.
+
+**What "the landing" is today (read this first):** Cloaker has no generated
+decoy-landing-page layer. `/` and every non-matching path are proxied to
+whatever backend is configured (`upstream backend` in `nginx/nginx.conf`),
+with the usual camouflage applied (headers, body/title/meta chaff, padding,
+TLS fronts). So wherever this document says "the decoy" or "the normal
+path", it means *the camouflaged real application*, not a separately
+generated fake site. A randomized, fully generated decoy page as the
+default return is a separate piece of work that does not exist yet; the
+tunnel would sit behind it unchanged once it does.
 
 ## How it works
 1. `gateway/gen.sh gateway/state <bridge host:port>` writes a random secret
@@ -13,7 +23,7 @@ services only.
 2. In the profiles, `location = <secret>` sends a request carrying
    `Upgrade: tcp` to `gateway/bridge.py` (HTTP/1.1, no buffering). The
    bridge replies 101 and pipes raw bytes to the real service (sshd).
-3. **Every other request goes to the normal decoy**, including the secret
+3. **Every other request takes the normal camouflaged path**, including the secret
    path without the Upgrade header or with another Upgrade value, and any
    other path. There is no rejection, error or extra handshake step.
 4. No stream/SNI route and no separate hop: the tunnel rides the ordinary
@@ -29,12 +39,13 @@ services only.
 Test: `tests/gateway_smoke.sh` runs real SSH through the real
 `profile-a.conf` (stock openresty image, stub camouflage) and checks that a
 raw `SSH-2.0` probe, a wrong path, the secret path without Upgrade, and the
-secret path with the wrong Upgrade all get the decoy.
+secret path with the wrong Upgrade all get the normal path (a stub standing
+in for the camouflage layer in that test).
 
 ## Limits (deliberate, not smoothed over)
 - **Native SSH with no shim is not hidden.** Anyone sending `SSH-2.0-` to a
   plain sshd gets a banner; here a raw `SSH-2.0-` probe at the public port
-  gets the decoy, but only wrapped clients can reach sshd. Path selection is
+  gets the normal path, but only wrapped clients can reach sshd. Path selection is
   no weaker than hostname selection for any wrapped protocol; protocols
   that cannot be wrapped are unreachable either way.
 - **The secret path is a bearer secret**: not rotated, no rate limiting on
