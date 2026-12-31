@@ -23,6 +23,13 @@ endpoint is a designated URI path on that same landing:
 4. The path is encrypted inside TLS, so unlike the SNI token nothing in
    cleartext distinguishes a gateway connection from any other visit.
 
+Who uses it: only clients the operator already fully knows. They arrive as
+data-oriented clients (API calls or a full session over the Upgrade),
+never as a web browser, so the tunnel location needs no HTML, cookies or
+asset handling and can be strictly minimal: one exact path, one method,
+one Upgrade value, everything else falls through to the decoy. Anything
+that does not already know the path is by definition not a client we expect.
+
 Why this retires the fixed-TLS-shape tell: today a token holder reaches a
 dedicated hop whose cert and JA4S/JARM never rotate. In the path design
 there is no such hop; the TLS layer a prober sees is the same rotating set
