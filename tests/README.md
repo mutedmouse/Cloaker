@@ -1,0 +1,45 @@
+# Testing Cloaker
+
+## Lua syntax check (no dependencies beyond a Lua interpreter)
+
+```bash
+apt-get install -y lua5.4   # or any Lua 5.1-5.4 interpreter
+for f in $(find lua -name '*.lua'); do luac5.4 -p "$f"; done
+```
+
+## Unit tests (`tests/unit/`)
+
+`cloaker.body` depends on OpenResty's `ngx.*` API and the bundled
+`resty.sha256`/`resty.string` modules, so the specs need to run under
+OpenResty's `resty` CLI rather than a bare Lua interpreter. The official
+image ships both:
+
+```bash
+docker run --rm -v "$PWD:/w" -w /w openresty/openresty:alpine \
+  sh -c "opm get openresty/busted 2>/dev/null; resty -I /w/lua tests/unit/body_spec.lua"
+```
+
+(Or, simpler, install `busted` + `lua-resty-core`/`lua-resty-string` on the
+host and point `LUA_PATH` at `lua/?.lua`.)
+
+The test that matters most: `body_spec.lua` asserts the critical-field hash
+(`X-Cloaker-Body-Hash`) stays identical when only padding/whitespace
+changes, and changes the moment a critical field (`status`, `id`,
+`version`) is mutated. If that test ever goes red, camouflage has leaked
+into content that must not change — treat it as a release blocker.
+
+## End-to-end smoke test (`tests/smoke.sh`)
+
+Requires Docker:
+
+```bash
+./scripts/rotate_certs.sh
+docker compose up --build -d
+./tests/smoke.sh 10        # fires 10 requests, reports what varied
+docker compose down
+```
+
+It checks that the `<title>`, `Server` header, favicon, and TLS profile all
+vary across repeated requests, while the `X-Cloaker-Body-Hash` stays
+constant — the same integrity guarantee as the unit test, verified against
+the real running stack instead of the pure function.

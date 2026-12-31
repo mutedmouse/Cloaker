@@ -1,0 +1,58 @@
+services:
+  demo-backend:
+    build: ./demo-backend
+    networks: [cloaker]
+
+  # Shared camouflage layer: header/body/favicon/title/padding Lua logic.
+  # Every TLS profile proxies here after terminating its own handshake, so
+  # L7 camouflage is identical regardless of which TLS profile answered.
+  camouflage:
+    image: openresty/openresty:alpine
+    volumes:
+      - ./nginx/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ./lua:/etc/nginx/lua:ro
+    environment:
+      - CLOAKER_PROFILE=shared
+    depends_on: [demo-backend]
+    networks: [cloaker]
+
+  profile-a:
+    image: openresty/openresty:alpine
+    volumes:
+      - ./tls/profiles/profile-a.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ./tls/certs/profile-a:/etc/cloaker/certs/profile-a:ro
+    depends_on: [camouflage]
+    networks: [cloaker]
+
+  profile-b:
+    image: openresty/openresty:alpine
+    volumes:
+      - ./tls/profiles/profile-b.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ./tls/certs/profile-b:/etc/cloaker/certs/profile-b:ro
+    depends_on: [camouflage]
+    networks: [cloaker]
+
+  profile-c:
+    image: openresty/openresty:alpine
+    volumes:
+      - ./tls/profiles/profile-c.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ./tls/certs/profile-c:/etc/cloaker/certs/profile-c:ro
+    depends_on: [camouflage]
+    networks: [cloaker]
+
+  # L4 front door: the only service exposed to the host. Routes each
+  # connection to one of the TLS profiles via ssl_preread (no TLS
+  # termination at this layer), so a fingerprint scan against :8443 sees a
+  # distribution of JARM/JA4S values across repeated connections.
+  stream-router:
+    image: openresty/openresty:alpine
+    volumes:
+      - ./stream/stream.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+    ports:
+      - "8443:8443"
+    depends_on: [profile-a, profile-b, profile-c]
+    networks: [cloaker]
+
+networks:
+  cloaker:
+    driver: bridge
