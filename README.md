@@ -34,6 +34,7 @@ scrambled.
 | L4/TLS | Cipher suite / extension order / ALPN (drives JA4S & JARM) | `tls/profiles/*.conf`, `stream/stream.conf` |
 | L4/TCP | TCP option order (drives JA4T), **per connection** | `tcpfp/ja4t_mangler.py` (NFQUEUE sidecar, not nginx -- see docs) |
 | Outbound TLS (egress) | Client ClientHello shape (drives outbound JA4), **per connection** | `egress/` (uTLS-based CONNECT gateway, not nginx -- see docs) |
+| Outbound request + response (egress) | Tracked-header integrity, chaff, header key/value translation | `egress/header_policy.go` |
 
 ## Critical-field integrity
 

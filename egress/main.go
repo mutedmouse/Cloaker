@@ -214,7 +214,11 @@ func relayOverFreshUTLSConn(req *http.Request, sniHost, targetHostPort string, c
 
 	// Requests arriving over the CONNECT tunnel are in origin-form
 	// ("GET /path HTTP/1.1" + Host header); that's exactly what the real
-	// destination expects, so just forward the request as-is.
+	// destination expects, so just forward the request as-is -- after
+	// tracked-header preservation, chaff, and key/value translation (see
+	// header_policy.go): this is "things we originated," in Andrew's
+	// framing, hidden/chaffed from the real destination's view.
+	applyOutboundHeaderPolicy(req.Header)
 	req.RequestURI = ""
 	if err := req.Write(uConn); err != nil {
 		return err
@@ -226,7 +230,36 @@ func relayOverFreshUTLSConn(req *http.Request, sniHost, targetHostPort string, c
 	}
 	defer resp.Body.Close()
 
+	// "Things we expect to receive" -- restore anything the destination
+	// echoed back in wire form (a value this gateway minted on an
+	// earlier leg, or a declared wire key name) before the application
+	// behind this gateway ever sees it. No chaff added here: chaff
+	// exists to vary what *we* present outbound, not what we receive.
+	applyInboundHeaderPolicy(resp.Header)
+
 	return resp.Write(clientSide.(io.Writer))
+}
+
+// applyOutboundHeaderPolicy mutates h in place: tracked headers survive
+// untouched, declared translations go real -> wire, a random chaff slate
+// is added, and the whole combined set is reordered. See header_policy.go.
+func applyOutboundHeaderPolicy(h http.Header) {
+	tracked := trackedHeaders()
+	real := filterHeaderPairs(headerPairsFrom(h))
+	translated := translateOutbound(real)
+	chaff := generateChaff(tracked, headerChaffMax())
+	combined := append(translated, chaff...)
+	shuffleHeaders(combined)
+	applyHeaderPairs(h, combined)
+}
+
+// applyInboundHeaderPolicy mutates h in place: declared translations go
+// wire -> real. No chaff, no reordering -- this is the application
+// behind the gateway receiving its own response, not wire-facing traffic.
+func applyInboundHeaderPolicy(h http.Header) {
+	real := filterHeaderPairs(headerPairsFrom(h))
+	translated := translateInbound(real)
+	applyHeaderPairs(h, translated)
 }
 
 // handlePlainForward handles the plain-HTTP (non-CONNECT) forward-proxy

@@ -354,6 +354,78 @@ level — a raw capture of the outbound ClientHellos themselves (not just
 the gateway's own log labels) confirmed the byte-level fingerprint
 actually differs between connections, not just the label Cloaker prints.
 
+### Egress-side header tracking, chaff, and translation (`egress/header_policy.go`)
+
+The nginx-side tracked-header/chaff/translation system (above) only
+covers traffic facing the real client and the protected app's own
+backend. Andrew's ask was explicit that this needed to apply on both
+legs `egress` sits on: "things we originated (client applications behind
+the proxy) and things we expect to receive (also expected by the
+applications behind the proxy)." `egress/header_policy.go` is the Go
+port of `header_chaff.lua` + `header_translate.lua`, spliced into
+`relayOverFreshUTLSConn` in `main.go`:
+
+- **Outbound** (`applyOutboundHeaderPolicy`, applied to `req.Header`
+  before `req.Write(uConn)`): tracked headers
+  (`CLOAKER_EGRESS_TRACKED_HEADERS`) survive untouched, declared
+  translations (`egressHeaderTranslations`, edited directly in code —
+  same "edit the data, not the logic" convention as
+  `profiles.header_translations`) go real → wire, a random chaff slate
+  (`CLOAKER_EGRESS_HEADER_CHAFF_MAX`, default 6) is added, and the whole
+  set is reordered. This is what the real external destination sees.
+- **Inbound** (`applyInboundHeaderPolicy`, applied to `resp.Header`
+  after `http.ReadResponse`, before `resp.Write(clientSide)`): declared
+  translations go wire → real, restoring whatever the destination echoed
+  back before the application behind this gateway ever sees it. No chaff
+  or reordering on this leg — chaff varies what *we* present outward, not
+  what we receive back.
+
+Deliberate difference from the Lua side, not an oversight: nginx's
+`lua_shared_dict` exists because OpenResty runs one independent Lua VM
+per worker *process*; `egress` is a single Go process where every
+connection already shares one address space via goroutines, so the
+value-translation store (`valueStore`) is just an ordinary
+mutex-protected map with lazy TTL eviction, not a cross-process construct.
+
+A real framing hazard, checked for and handled rather than assumed away:
+Go's `http.Request`/`http.Response` track body framing (`Content-Length`,
+chunking) and the destination host (`Host`) via their own typed fields,
+not solely via the `Header` map — `Write()` regenerates the wire form of
+those from the typed fields regardless of what's in `Header`. Clearing
+and rebuilding those specific entries could make `Header` disagree with
+what actually gets written to the wire, so `headersUntouched` in
+`header_policy.go` excludes `host`, `content-length`, `connection`, and
+`transfer-encoding` from the chaff/reorder pass on both legs, mirroring
+`proxy.lua`'s `REQUEST_HEADERS_UNTOUCHED`/`RESPONSE_HEADERS_SKIP_SHUFFLE`.
+
+Verified in two layers: `egress/header_policy_test.go` (5 unit tests,
+`go test ./...`) proves the transformation logic deterministically —
+tracked headers never get chaffed or altered, a declared key translation
+round-trips (real name → one of its declared wire names → back), a
+declared value translation round-trips (real value → minted opaque token
+→ back), untouched headers are genuinely left alone rather than deleted,
+and the whole thing is a no-op with nothing declared. Writing that last
+test caught a real bug before anything was committed: the first version
+of `applyHeaderPairs` cleared *every* existing header on `h` before
+re-adding the filtered set, which deleted `Host`/`Content-Length` outright
+instead of leaving them alone (filtering them out of the list to
+re-apply doesn't stop them from being cleared first) — fixed by having
+`applyHeaderPairs` skip anything in `headersUntouched` when clearing.
+Then verified live against the real stack, container-to-container,
+through a real external destination (`tests/egress_header_client.py`,
+`demo-backend` → `egress` → github.com over a real rotated-JA4 TLS
+connection): with a test-only declared translation
+(`X-Api-Key` → `X-Session-Opaque`/`X-Nonce-Ref`, `X-Trace-Token` value-mapped)
+and a temporary debug log of the outbound `req.Header`, confirmed a real
+200 response and observed the actual wire-bound header set —
+`X-Session-Opaque: SUPER-SECRET-KEY` (key renamed, value untouched),
+`X-Trace-Token: <24-char opaque token>` (value replaced), plus 3 chaff
+headers from both pools, all correctly bounded and none colliding with
+the declared names. Confirmed the shipped default (nothing declared) is
+a true no-op the same way, with another real `200 OK` through the same
+path. Full regression (`tests/smoke.sh`, `tests/smoke_egress.sh`) passes
+clean with this wired in — no change to JA4 rotation behavior.
+
 ## Configuration surface
 
 All pools (header sets, favicons, titles, UA strings, TLS profile
@@ -367,3 +439,9 @@ deployment, since what's functionally required differs per target.
 `profiles.header_translations` (empty by default) and
 `CLOAKER_HEADER_VALUE_TTL_SECONDS` (default 300) configure
 `header_translate.lua`'s key/value translation mappings the same way.
+`egress/header_policy.go` mirrors this on the outbound-gateway side:
+`CLOAKER_EGRESS_TRACKED_HEADERS` and `CLOAKER_EGRESS_HEADER_CHAFF_MAX`
+(default 6) are env-driven the same way; `egressHeaderTranslations`
+(empty by default) is declared directly in code rather than via env var,
+since it's a structured real-key → wire-keys/value-map declaration, not a
+flat list.

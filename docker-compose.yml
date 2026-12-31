@@ -140,6 +140,14 @@ services:
   # in the `egress-ca` volume only so it survives a container restart
   # without regenerating (and re-breaking trust for anything that cached
   # it) on every `docker compose up`.
+  # Header tracking/chaff env vars below are examples only, left unset by
+  # default -- same convention as the camouflage service: a true no-op
+  # until an operator opts in. Key/value translation is declared in code
+  # (egress/header_policy.go's egressHeaderTranslations), not env vars,
+  # since it needs structured wire-key lists, not just names.
+  #   environment:
+  #     - CLOAKER_EGRESS_TRACKED_HEADERS=X-Api-Key
+  #     - CLOAKER_EGRESS_HEADER_CHAFF_MAX=6
   egress:
     build: ./egress
     volumes:
