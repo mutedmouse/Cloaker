@@ -233,4 +233,33 @@ _M.critical_field_patterns = {
   '"version"%s*:%s*"[^"]*"',
 }
 
+-- <meta> tag randomization (lua/cloaker/meta_chaff.lua), same tracked/
+-- chaff split as chaff_garbage_headers/chaff_legit_names above:
+--  - meta_tracked_names: `name="..."` values that must survive byte-
+--    identical wherever they appear in <head> -- real page behavior
+--    (viewport sizing, charset decoding) depends on these, exactly like
+--    CLOAKER_TRACKED_HEADERS for an API key a backend requires.
+--  - meta_chaff_garbage: made-up name + made-up (full-Unicode) content.
+--  - meta_chaff_legit_names + meta_chaff_ridiculous_values: real meta
+--    names a real page might plausibly declare, paired with a value no
+--    real page ever would.
+_M.meta_tracked_names = {
+  "viewport", "charset",
+}
+
+_M.meta_chaff_garbage = {
+  "zqlm-trace", "orbital-sync", "fathom-depth", "quanta-echo",
+  "harbor-token", "vellum-state", "drift-session", "glyph-seq",
+}
+
+_M.meta_chaff_legit_names = {
+  "generator", "referrer", "robots", "author", "application-name",
+  "theme-color", "msapplication-TileColor",
+}
+
+_M.meta_chaff_ridiculous_values = {
+  "999.999.999.999", "-1", "undefined", "NaN", "0x00000000",
+  "null; DROP TABLE users; --", "{{7*7}}", "../../etc/passwd",
+}
+
 return _M

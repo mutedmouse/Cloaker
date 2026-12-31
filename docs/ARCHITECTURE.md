@@ -436,6 +436,55 @@ anywhere, and roughly half plausible / half full-Unicode garbage titles
 (including real multi-byte CJK and supplementary-plane codepoints, not
 just Latin). Full regression suite still passes.
 
+## Meta-tag randomization (`lua/cloaker/meta_chaff.lua`)
+
+Andrew's ask: "meta randomization [in the same method as headers]" --
+this is deliberately the exact same tracked/chaff model as
+`header_chaff.lua`, moved from HTTP headers to `<meta>` tags inside
+`<head>`:
+
+- **Tracked** (`profiles.meta_tracked_names`, e.g. `viewport`,
+  `charset`): whatever the real backend emits for these is extracted and
+  carried forward byte-for-byte -- real page behavior (viewport sizing,
+  charset decoding) depends on them. Like a tracked header, only the
+  *content* is protected; a tracked meta's *position* among the final
+  set of meta tags still gets reordered along with everything else
+  (nothing depends on *where* in `<head>` a given meta tag sits, only
+  that it's present -- the same "order carries no semantic meaning"
+  argument `header_chaff.lua` makes for HTTP headers).
+- **Chaff**: a random (0 to `CLOAKER_META_CHAFF_MAX`) flood from the
+  same two categories as header chaff -- "garbage" (made-up name, full-
+  Unicode made-up content) and "legit name, ridiculous value" (a real
+  meta name like `generator`/`robots`/`theme-color` with a value no real
+  page would ever declare). Never generates a chaff tag using a tracked
+  name (a second `viewport` meta could genuinely confuse a real user
+  agent, the same reasoning as never letting chaff collide with a
+  tracked header name).
+
+One real correctness issue caught before it reached the live stack,
+same class of bug as `title.lua`'s HTML-escaping fix: meta tag content
+sits inside a *double-quoted HTML attribute*, not element text, so the
+one character that matters most here is the quote itself -- an
+unescaped `"` in generated Unicode content would terminate the
+attribute early and spill the rest into raw markup. Escapes `&`, `"`,
+`<`, and `>` before insertion (title.lua only needed the latter three,
+since it writes into element text, not an attribute value). Verified
+directly (not just by chance occurrence across live samples): fed the
+escaper all four characters together (`a"b<c>d&e`) and confirmed every
+one comes out neutralized.
+
+Verified live: 60 consecutive requests, parsed through a real HTML5
+parser (BeautifulSoup/lxml, not just regex eyeballing) -- all 60 parsed
+cleanly, and the tracked `viewport`/`charset` meta values survived
+byte-for-byte in every single one, with chaff meta tags (both
+categories) present and reordered around them. Full regression suite
+(`tests/smoke.sh`, `tests/smoke_egress.sh`) still passes.
+
+This completes the full roadmap item list: full-Unicode randomization,
+IP TTL, response chunk-boundary randomization, User-Agent seeded
+families, title randomization, and meta-tag randomization are all now
+implemented and live-verified.
+
 ## Request flow (one connection)
 
 1. TCP SYN lands on the `stream{}` listener (`stream/stream.conf`).

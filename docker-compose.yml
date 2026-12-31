@@ -28,6 +28,11 @@ services:
       # are active out of the box -- see lua/cloaker/padding.lua:
       # - CLOAKER_CHUNK_SIZE_MIN=64
       # - CLOAKER_CHUNK_SIZE_MAX=2048
+      # Meta-tag chaff defaults (0-6 chaff <meta> tags) are active out of
+      # the box -- see lua/cloaker/meta_chaff.lua. profiles.
+      # meta_tracked_names (viewport, charset) are never touched or used
+      # as chaff names regardless of this setting:
+      # - CLOAKER_META_CHAFF_MAX=6
     depends_on: [demo-backend]
     networks: [cloaker]
 

@@ -24,6 +24,7 @@ local str = require "resty.string"
 local core = require("cloaker.init")
 local profiles = require("cloaker.profiles")
 local title = require("cloaker.title")
+local meta_chaff = require("cloaker.meta_chaff")
 
 local _M = {}
 
@@ -167,6 +168,7 @@ function _M.process(body, content_type)
 
   if is_html then
     body = title.randomize(body)
+    body = meta_chaff.randomize(body)
     body = pad_html(body)
   elseif is_json then
     body = pad_json(body)

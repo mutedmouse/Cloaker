@@ -10,7 +10,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HTML = b"""<!DOCTYPE html>
 <html>
-<head><title>Demo Backend</title></head>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo Backend</title>
+</head>
 <body>
   <h1>It works.</h1>
   <p>This is the unprotected demo application Cloaker sits in front of.</p>
