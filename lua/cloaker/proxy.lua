@@ -25,6 +25,7 @@ local profiles = require("cloaker.profiles")
 local app_tells = require("cloaker.app_tells")
 local favicon_mod = require("cloaker.favicon")
 local asset_alias = require("cloaker.asset_alias")
+local decoy = require("cloaker.decoy")
 
 local _M = {}
 
@@ -146,6 +147,15 @@ local MAX_BODY = parse_size(os.getenv("CLOAKER_MAX_BODY"))
 
 function _M.handle()
   core.ensure_seeded()
+
+  -- Decoy-landing gate: if enabled, anything not matching a declared
+  -- known_clients rule never reaches the real backend at all -- not
+  -- just a camouflaged version of it. This has to be the very first
+  -- thing checked, before any request state is read/forwarded.
+  if decoy.enabled() and not decoy.is_known_request() then
+    return decoy.serve()
+  end
+
   padding.plan_for_request()
 
   if MAX_BODY then

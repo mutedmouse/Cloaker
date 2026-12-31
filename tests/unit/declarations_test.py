@@ -101,4 +101,35 @@ for i = 1, 200 do
 end
 return true
 '''))
+
+# known_clients (decoy-landing recognition)
+check("known_clients: valid manifest", ok({"version":1,"known_clients":[{"header":"X-Api-Key","equals":"s3cr3t"}]}))
+check("known_clients: prefix form", ok({"version":1,"known_clients":[{"header":"X-Internal-Client","prefix":"svc-"}]}))
+check("known_clients: must set exactly one of equals/prefix (neither)", bad({"version":1,"known_clients":[{"header":"X-Api-Key"}]}))
+check("known_clients: must set exactly one of equals/prefix (both)", bad({"version":1,"known_clients":[{"header":"X-Api-Key","equals":"a","prefix":"b"}]}))
+check("known_clients: bad header token rejected", bad({"version":1,"known_clients":[{"header":"bad header","equals":"a"}]}))
+check("known_clients: empty value rejected", bad({"version":1,"known_clients":[{"header":"X-Api-Key","equals":""}]}))
+check("known_clients: over the cap rejected", bad({"version":1,"known_clients":[{"header":"X-Api-Key","equals":"a"} for _ in range(33)]}))
+
+check("known_clients: equals matches", run('''
+local n = D.validate(__decode([[{"version":1,"known_clients":[{"header":"X-Api-Key","equals":"s3cr3t"}]}]]))
+return D.is_known_client(n, { ["X-Api-Key"] = "s3cr3t" })
+'''))
+check("known_clients: wrong value does not match", run('''
+local n = D.validate(__decode([[{"version":1,"known_clients":[{"header":"X-Api-Key","equals":"s3cr3t"}]}]]))
+return D.is_known_client(n, { ["X-Api-Key"] = "guess" }) == false
+'''))
+check("known_clients: prefix matches", run('''
+local n = D.validate(__decode([[{"version":1,"known_clients":[{"header":"X-Internal-Client","prefix":"svc-"}]}]]))
+return D.is_known_client(n, { ["X-Internal-Client"] = "svc-billing-7" })
+'''))
+check("known_clients: no rules declared never matches", run('''
+local n = D.validate(__decode([[{"version":1}]]))
+return D.is_known_client(n, { ["X-Api-Key"] = "anything" }) == false
+'''))
+check("known_clients: missing header never matches", run('''
+local n = D.validate(__decode([[{"version":1,"known_clients":[{"header":"X-Api-Key","equals":"s3cr3t"}]}]]))
+return D.is_known_client(n, {}) == false
+'''))
+
 print("all passed")

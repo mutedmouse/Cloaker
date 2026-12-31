@@ -18,6 +18,7 @@ See `examples/declarations.json`.
 | `headers[].mask_value: true` | Also swap the value for an opaque token on the wire, restored on the way back (see `header_translate.lua`). |
 | `meta.passthrough` | `<meta>` names whose content is never replaced. |
 | `pins` | Built-in facets left un-randomized: `server`, `user_agent`, `title`. |
+| `known_clients` | How the decoy-landing layer recognizes a known client/API at the default landing instead of serving a decoy -- see `docs/DECOY_LANDING.md`. Ingress-only; has no egress equivalent. |
 
 Example: an application that must receive `Tomato: <api key>` declares
 `{"name":"Tomato","mode":"mask"}`. On the wire the header may appear
