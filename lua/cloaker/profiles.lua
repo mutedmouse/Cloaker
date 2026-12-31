@@ -177,6 +177,110 @@ _M.ua_families = {
       )
     end,
   },
+  -- Chrome on macOS.
+  {
+    platforms = { "Macintosh; Intel Mac OS X 10_15_7", "Macintosh; Intel Mac OS X 14_4_1" },
+    webkit = "537.36",
+    chrome_major = { 118, 131 },
+    build = function(platform, webkit, chrome)
+      return string.format(
+        "Mozilla/5.0 (%s) AppleWebKit/%s (KHTML, like Gecko) Chrome/%s Safari/%s",
+        platform, webkit, chrome, webkit
+      )
+    end,
+  },
+  -- Chrome on ChromeOS.
+  {
+    platforms = { "X11; CrOS x86_64 15359.58.0", "X11; CrOS aarch64 15359.58.0" },
+    webkit = "537.36",
+    chrome_major = { 118, 131 },
+    build = function(platform, webkit, chrome)
+      return string.format(
+        "Mozilla/5.0 (%s) AppleWebKit/%s (KHTML, like Gecko) Chrome/%s Safari/%s",
+        platform, webkit, chrome, webkit
+      )
+    end,
+  },
+  -- Opera on Windows: Chromium-based, keeps the Chrome/Safari tokens and
+  -- adds its own trailing OPR/ token at its own (lower, Opera numbers its
+  -- releases independently of the Chromium version it embeds) version
+  -- band.
+  {
+    platforms = { "Windows NT 10.0; Win64; x64" },
+    webkit = "537.36",
+    chrome_major = { 118, 131 },
+    opera_major = { 104, 116 },
+    build = function(platform, webkit, chrome)
+      local opera = math.random(104, 116) .. ".0." .. math.random(4800, 5600) .. "." .. math.random(0, 200)
+      return string.format(
+        "Mozilla/5.0 (%s) AppleWebKit/%s (KHTML, like Gecko) Chrome/%s Safari/%s OPR/%s",
+        platform, webkit, chrome, webkit, opera
+      )
+    end,
+  },
+  -- Samsung Internet on Android: Chromium-based, its own SamsungBrowser/
+  -- token and version band, independent of the Chrome version it embeds.
+  {
+    platforms_gen = function(core)
+      local android_versions = { "12", "13", "14" }
+      local devices = { "SM-G991B", "SM-S911B", "SM-A536B", "SM-F711B" }
+      return string.format("Linux; Android %s; %s", core.pick(android_versions), core.pick(devices))
+    end,
+    webkit = "537.36",
+    chrome_major = { 110, 125 },
+    build = function(platform, webkit, chrome)
+      local samsung = math.random(23, 26) .. "." .. math.random(0, 9) .. "." .. string.format("%02d", math.random(0, 99))
+      return string.format(
+        "Mozilla/5.0 (%s) AppleWebKit/%s (KHTML, like Gecko) SamsungBrowser/%s Chrome/%s Mobile Safari/%s",
+        platform, webkit, samsung, chrome, webkit
+      )
+    end,
+  },
+  -- Firefox on macOS.
+  {
+    platforms = { "Macintosh; Intel Mac OS X 10.15", "Macintosh; Intel Mac OS X 14.4" },
+    firefox_major = { 115, 133 },
+    build = function(platform, _, firefox)
+      return string.format(
+        "Mozilla/5.0 (%s; rv:%s) Gecko/20100101 Firefox/%s",
+        platform, firefox, firefox
+      )
+    end,
+  },
+  -- Firefox on Android: its own mobile-specific UA shape (no "Macintosh"/
+  -- "Windows"-style platform block at all -- real Firefox-for-Android UAs
+  -- are "Mozilla/5.0 (Android <ver>; Mobile; rv:<ver>) ...").
+  {
+    platforms_gen = function(core)
+      local android_versions = { "12", "13", "14" }
+      return string.format("Android %s; Mobile", core.pick(android_versions))
+    end,
+    firefox_major = { 115, 133 },
+    build = function(platform, _, firefox)
+      return string.format(
+        "Mozilla/5.0 (%s; rv:%s) Gecko/%s Firefox/%s",
+        platform, firefox, firefox, firefox
+      )
+    end,
+  },
+}
+
+-- A handful of complete, real-world, currently-plausible User-Agent
+-- strings, used verbatim (not generated) for useragent.lua's "literal"
+-- mode -- Andrew's "periodic legitimate" ask: some fraction of requests
+-- should carry a UA that's byte-identical to something a real, specific,
+-- publicly common browser install actually sends, rather than always a
+-- plausible-but-synthetic generated one. Defeats a detector keyed on "is
+-- this exact string absent from any known-real-UA corpus," which a
+-- purely generative approach (however realistic) can't by construction.
+_M.ua_literal_pool = {
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.86 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.86 Safari/537.36 Edg/131.0.2903.70",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.86 Safari/537.36",
+  "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.86 Mobile Safari/537.36",
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
 }
 
 
