@@ -165,26 +165,25 @@ func relayOverFreshUTLSConn(req *http.Request, sniHost, targetHostPort string, c
 	}
 	defer rawConn.Close()
 
-	helloID := randomHello()
+	helloID := randomBaseHello()
 	uConn := utls.UClient(rawConn, &utls.Config{ServerName: sniHost}, utls.HelloCustom)
 	defer uConn.Close()
 
 	// This relay only speaks HTTP/1.1 (http.ReadRequest/req.Write/
-	// http.ReadResponse), but the "_Auto" browser profiles offer h2 first
-	// in their ALPN extension regardless of Config.NextProtos -- that
-	// field is NOT consulted by uTLS's preset Hello IDs, confirmed by
-	// testing against a real server (github.com) that happily negotiated
-	// h2 and then rejected the HTTP/1.1 bytes we sent over what was now
-	// an h2-only connection. The fix has to go one level deeper: fetch
-	// the exact spec a given browser's "_Auto" ID would build, and patch
-	// just the ALPN extension's protocol list in place, leaving every
-	// other extension -- and their order, which is most of what JA3/JA4
-	// actually hashes -- byte-identical to the real browser. Documented
-	// tradeoff: JA4's format string does embed the client's first
-	// *offered* ALPN value, so this makes our outbound JA4 match "this
-	// browser's fingerprint, but offering only http/1.1" rather than a
-	// byte-perfect clone of what that browser sends when it also offers
-	// h2 -- a real, if less common, client shape (HTTP/1.1-only
+	// http.ReadResponse), but the browser profiles offer h2 first in
+	// their ALPN extension regardless of Config.NextProtos -- that field
+	// is NOT consulted by uTLS's preset Hello IDs, confirmed by testing
+	// against a real server (github.com) that happily negotiated h2 and
+	// then rejected the HTTP/1.1 bytes we sent over what was now an
+	// h2-only connection. The fix has to go one level deeper: fetch the
+	// exact spec a given browser's ID would build, and patch just the
+	// ALPN extension's protocol list in place, leaving every other
+	// extension -- and the signature-algorithms shuffle below -- untouched.
+	// Documented tradeoff: JA4's format string does embed the client's
+	// first *offered* ALPN value, so this makes our outbound JA4 match
+	// "this browser's fingerprint, but offering only http/1.1" rather
+	// than a byte-perfect clone of what that browser sends when it also
+	// offers h2 -- a real, if less common, client shape (HTTP/1.1-only
 	// libraries that mimic a browser's TLS stack), not a fabricated one.
 	spec, err := utls.UTLSIdToSpec(helloID)
 	if err != nil {
@@ -195,6 +194,15 @@ func relayOverFreshUTLSConn(req *http.Request, sniHost, targetHostPort string, c
 			alpn.AlpnProtocols = []string{"http/1.1"}
 		}
 	}
+	// Multiplies the fingerprint space well past "one shape per browser
+	// version": JA4 sorts the cipher list and the extension list before
+	// hashing (by design, to stay stable despite GREASE/ordering noise in
+	// real clients), but leaves signature algorithms in their original
+	// order -- the one field where reordering alone genuinely changes the
+	// JA4 hash. See hellos.go and docs/FINGERPRINTING.md for how this was
+	// measured (both the hash actually changing and 0/99 handshake
+	// failures across every base preset with this shuffle applied).
+	shuffleSignatureAlgorithms(&spec)
 	if err := uConn.ApplyPreset(&spec); err != nil {
 		return err
 	}
