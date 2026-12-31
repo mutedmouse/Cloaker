@@ -7,7 +7,13 @@ services:
   # Every TLS profile proxies here after terminating its own handshake, so
   # L7 camouflage is identical regardless of which TLS profile answered.
   camouflage:
-    image: openresty/openresty:alpine
+    build: &openresty_h2_patched_build
+      context: ./docker/openresty-h2-patched
+      network: host
+      args:
+        # Sandbox-only build arg -- see docker/openresty-h2-patched/Dockerfile.
+        # Empty/unset in any normal environment with direct internet access.
+        BUILD_HTTP_PROXY: "${CLOAKER_BUILD_HTTP_PROXY:-}"
     volumes:
       - ./nginx/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
       - ./lua:/etc/nginx/lua:ro
@@ -68,7 +74,7 @@ services:
       retries: 20
 
   profile-a:
-    image: openresty/openresty:alpine
+    build: *openresty_h2_patched_build
     volumes:
       - ./tls/profiles/profile-a.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
       - ./tls/certs/profile-a:/etc/cloaker/certs/profile-a
@@ -81,7 +87,7 @@ services:
     networks: [cloaker]
 
   profile-b:
-    image: openresty/openresty:alpine
+    build: *openresty_h2_patched_build
     volumes:
       - ./tls/profiles/profile-b.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
       - ./tls/certs/profile-b:/etc/cloaker/certs/profile-b
@@ -94,7 +100,7 @@ services:
     networks: [cloaker]
 
   profile-c:
-    image: openresty/openresty:alpine
+    build: *openresty_h2_patched_build
     volumes:
       - ./tls/profiles/profile-c.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
       - ./tls/certs/profile-c:/etc/cloaker/certs/profile-c
@@ -111,7 +117,7 @@ services:
   # termination at this layer), so a fingerprint scan against :8443 sees a
   # distribution of JARM/JA4S values across repeated connections.
   stream-router:
-    image: openresty/openresty:alpine
+    build: *openresty_h2_patched_build
     volumes:
       - ./stream/stream.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
     ports:

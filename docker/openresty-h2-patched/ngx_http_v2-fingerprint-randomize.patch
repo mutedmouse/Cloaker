@@ -1,0 +1,105 @@
+--- a/bundle/nginx-1.31.9/src/http/v2/ngx_http_v2.c
++++ b/bundle/nginx-1.31.9/src/http/v2/ngx_http_v2.c
+@@ -241,7 +241,19 @@
+     h2c->http_connection = hc;
+ 
+     h2c->send_window = NGX_HTTP_V2_DEFAULT_WINDOW;
+-    h2c->recv_window = NGX_HTTP_V2_MAX_WINDOW;
++
++    /* Cloaker: connection-level recv window randomized per-connection
++     * (see the matching WINDOW_UPDATE below, and ngx_http_v2_send_settings
++     * for SETTINGS-frame randomization) -- stock nginx always tops the
++     * window up to exactly NGX_HTTP_V2_MAX_WINDOW via a fixed-size
++     * WINDOW_UPDATE sent immediately after SETTINGS, a static,
++     * scanner-observable value on every single connection. Varied here
++     * within the top quarter of the legal range rather than all the way
++     * down to NGX_HTTP_V2_DEFAULT_WINDOW, so real flow-control behavior
++     * under load isn't meaningfully affected -- this is camouflage of an
++     * otherwise-constant value, not a performance tuning knob. */
++    h2c->recv_window = NGX_HTTP_V2_MAX_WINDOW - NGX_HTTP_V2_MAX_WINDOW / 4
++                        + (ngx_random() % (NGX_HTTP_V2_MAX_WINDOW / 4));
+ 
+     h2c->init_window = NGX_HTTP_V2_DEFAULT_WINDOW;
+ 
+@@ -276,7 +288,11 @@
+         return;
+     }
+ 
+-    if (ngx_http_v2_send_window_update(h2c, 0, NGX_HTTP_V2_MAX_WINDOW
++    /* Cloaker: delta matches the randomized h2c->recv_window set above,
++     * not the fixed NGX_HTTP_V2_MAX_WINDOW - NGX_HTTP_V2_DEFAULT_WINDOW
++     * stock nginx always sent -- keeps the client's understanding of our
++     * window in sync with what we actually track internally. */
++    if (ngx_http_v2_send_window_update(h2c, 0, h2c->recv_window
+                                                - NGX_HTTP_V2_DEFAULT_WINDOW)
+         == NGX_ERROR)
+     {
+@@ -2839,23 +2855,51 @@
+     h2scf = ngx_http_get_module_srv_conf(h2c->http_connection->conf_ctx,
+                                          ngx_http_v2_module);
+ 
+-    buf->last = ngx_http_v2_write_uint16(buf->last,
+-                                         NGX_HTTP_V2_MAX_STREAMS_SETTING);
+-    buf->last = ngx_http_v2_write_uint32(buf->last,
+-                                         h2scf->concurrent_streams);
+-
+-    buf->last = ngx_http_v2_write_uint16(buf->last,
+-                                         NGX_HTTP_V2_INIT_WINDOW_SIZE_SETTING);
+-    buf->last = ngx_http_v2_write_uint32(buf->last, h2scf->preread_size);
+-
+-    buf->last = ngx_http_v2_write_uint16(buf->last,
+-                                         NGX_HTTP_V2_MAX_FRAME_SIZE_SETTING);
+-    buf->last = ngx_http_v2_write_uint32(buf->last,
+-                                         NGX_HTTP_V2_MAX_FRAME_SIZE);
+-
+-    buf->last = ngx_http_v2_write_uint16(buf->last,
+-                                         NGX_HTTP_V2_NO_PRIORITIES_SETTING);
+-    buf->last = ngx_http_v2_write_uint32(buf->last, 1);
++    /* Cloaker: SETTINGS frame parameter order + MAX_FRAME_SIZE value
++     * randomized per-connection -- stock nginx always sent these 4
++     * parameters in this exact fixed order with MAX_FRAME_SIZE always
++     * exactly NGX_HTTP_V2_MAX_FRAME_SIZE, a static value+order any
++     * passive HTTP/2 fingerprinter can key on (same class of gap as
++     * JA4T's TCP-option ordering, one layer up the stack). MAX_STREAMS
++     * and INIT_WINDOW_SIZE values are left exactly as configured
++     * (h2scf->concurrent_streams / preread_size) -- those already vary
++     * per TLS profile via http2_max_concurrent_streams /
++     * http2_body_preread_size, and randomizing them per-connection here
++     * would need matching stream-limiting/flow-control logic elsewhere
++     * that doesn't exist, risking a client and server that disagree on
++     * what was actually promised. NO_PRIORITIES' value (1) is a real
++     * protocol behavior switch (whether legacy priority frames are
++     * honored), not camouflage surface -- only its position is
++     * randomized here, never its value. */
++    {
++        ngx_uint_t  ids[4], values[4], i, j, tmp;
++
++        ids[0] = NGX_HTTP_V2_MAX_STREAMS_SETTING;
++        values[0] = h2scf->concurrent_streams;
++
++        ids[1] = NGX_HTTP_V2_INIT_WINDOW_SIZE_SETTING;
++        values[1] = h2scf->preread_size;
++
++        ids[2] = NGX_HTTP_V2_MAX_FRAME_SIZE_SETTING;
++        values[2] = NGX_HTTP_V2_DEFAULT_FRAME_SIZE
++                    + (ngx_random() % (NGX_HTTP_V2_MAX_FRAME_SIZE
++                                       - NGX_HTTP_V2_DEFAULT_FRAME_SIZE + 1));
++
++        ids[3] = NGX_HTTP_V2_NO_PRIORITIES_SETTING;
++        values[3] = 1;
++
++        for (i = 3; i > 0; i--) {
++            j = ngx_random() % (i + 1);
++
++            tmp = ids[i]; ids[i] = ids[j]; ids[j] = tmp;
++            tmp = values[i]; values[i] = values[j]; values[j] = tmp;
++        }
++
++        for (i = 0; i < 4; i++) {
++            buf->last = ngx_http_v2_write_uint16(buf->last, ids[i]);
++            buf->last = ngx_http_v2_write_uint32(buf->last, values[i]);
++        }
++    }
+ 
+     ngx_http_v2_queue_blocked_frame(h2c, frame);
+ 
