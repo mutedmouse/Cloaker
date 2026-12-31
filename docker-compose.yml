@@ -30,8 +30,8 @@ services:
       # the admin API listens on 8081, which is never published.
       # - CLOAKER_DECLARATIONS_FILE=/etc/cloaker/declarations.json
       # - CLOAKER_ADMIN_TOKEN=change-me
-      # App-tell scrubbing (docs/APP_TELLS.md), e.g. for Redmine:
-      # - CLOAKER_COOKIE_ALIASES=_redmine_session=sid
+      # App-tell scrubbing (docs/APP_TELLS.md), e.g.:
+      # - CLOAKER_COOKIE_ALIASES=app_session=sid
       # - CLOAKER_KEEP_HEADERS=
       # Upload valve (default 100m; 0/unlimited = only the 2g ceiling):
       # - CLOAKER_MAX_BODY=100m
