@@ -1,0 +1,308 @@
+-- Cloaker: application-declared camouflage policy.
+--
+-- The application behind Cloaker states, per facet, what Cloaker may and
+-- may not do to it. Until now that policy was operator environment
+-- config (CLOAKER_TRACKED_HEADERS, CLOAKER_META_TRACKED,
+-- profiles.header_translations); a declaration manifest lets the
+-- application nominate it instead. Declarations are MERGED with the
+-- env/profile config, never a replacement for it, and they feed the same
+-- mechanisms (header_chaff tracked set, header_translate maps,
+-- meta_chaff tracked set) rather than a parallel one.
+--
+-- Manifest (JSON, version 1):
+--
+--   {
+--     "version": 1,
+--     "headers": [
+--       { "name": "X-Api-Key", "mode": "passthrough" },
+--       { "name": "Tomato",    "mode": "mask" },
+--       { "name": "X-Trace",   "mode": "mask", "wire_names": ["X-A", "X-B"],
+--                              "mask_value": true }
+--     ],
+--     "meta": { "passthrough": ["viewport", "charset"] },
+--     "pins": ["server", "user_agent", "title"]
+--   }
+--
+--  - passthrough: name and value arrive byte-identical, end to end.
+--    Position among the other headers may still change (header order has
+--    no semantic meaning, RFC 7230 S3.2.2).
+--  - mask: the NAME may be swapped for any of wire_names on the wire and
+--    is always restored to the declared name before the application sees
+--    it; the VALUE arrives intact unless mask_value is true, in which
+--    case it is swapped for an opaque token on the wire and restored the
+--    same way (see header_translate.lua). If wire_names is omitted,
+--    Cloaker generates a pool when the manifest is installed.
+--  - meta.passthrough: <meta> names whose content is never replaced.
+--  - pins: built-in facets left un-randomized: "server", "user_agent",
+--    "title".
+--
+-- Who can declare: ONLY the internal side. The manifest enters via a file
+-- (CLOAKER_DECLARATIONS_FILE) or the admin listener in nginx.conf, which
+-- is a separate server block on its own port that no TLS profile proxies
+-- to and that compose does not publish. Nothing read from an external
+-- request (header, path, body) is ever consulted here. A manifest is
+-- validated whole and installed atomically; an invalid one is rejected
+-- and the previous policy stays active, so a bad declaration can never
+-- leave the application half-protected.
+
+local _M = {}
+
+local MAX_HEADERS = 64
+local MAX_WIRE_NAMES = 32
+local MAX_NAME_LEN = 128
+
+-- Headers whose framing semantics belong to nginx/the connection, not to
+-- application policy; masking them would break the transfer itself.
+local FORBIDDEN_MASK = {
+  ["host"] = true, ["connection"] = true, ["content-length"] = true,
+  ["transfer-encoding"] = true, ["keep-alive"] = true, ["upgrade"] = true,
+  ["te"] = true, ["trailer"] = true, ["content-type"] = true,
+  ["content-encoding"] = true, ["date"] = true, ["server"] = true,
+}
+
+local VALID_PINS = { server = true, user_agent = true, title = true }
+
+-- RFC 7230 token characters.
+local function is_token(s)
+  return type(s) == "string" and #s > 0 and #s <= MAX_NAME_LEN
+    and s:find("^[%w!#$%%&'*+%-.^_`|~]+$") ~= nil
+end
+
+local function shallow_error(path, msg)
+  return nil, path .. ": " .. msg
+end
+
+-- Validates and normalizes a decoded manifest table. Returns the
+-- normalized table, or nil plus an error string. Pure function.
+function _M.validate(m)
+  if type(m) ~= "table" then
+    return shallow_error("manifest", "must be an object")
+  end
+  if m.version ~= 1 then
+    return shallow_error("version", "must be 1")
+  end
+
+  local out = { version = 1, headers = {}, meta_passthrough = {}, pins = {} }
+  local seen = {}       -- every name (declared or wire), lowercased
+  local declared = {}   -- declared real names only
+
+  local headers = m.headers or {}
+  if type(headers) ~= "table" or #headers > MAX_HEADERS then
+    return shallow_error("headers", "must be a list of at most " .. MAX_HEADERS)
+  end
+  for i, h in ipairs(headers) do
+    local p = "headers[" .. i .. "]"
+    if type(h) ~= "table" or not is_token(h.name) then
+      return shallow_error(p .. ".name", "must be a valid header name")
+    end
+    local lname = h.name:lower()
+    if declared[lname] then
+      return shallow_error(p .. ".name", "declared twice: " .. h.name)
+    end
+    declared[lname] = true
+    seen[lname] = true
+
+    if h.mode == "passthrough" then
+      if h.wire_names or h.mask_value then
+        return shallow_error(p, "passthrough takes no wire_names or mask_value")
+      end
+      table.insert(out.headers, { name = h.name, mode = "passthrough" })
+    elseif h.mode == "mask" then
+      if FORBIDDEN_MASK[lname] then
+        return shallow_error(p .. ".name", h.name .. " cannot be masked (connection framing)")
+      end
+      local entry = { name = h.name, mode = "mask", mask_value = h.mask_value == true }
+      if h.wire_names ~= nil then
+        if type(h.wire_names) ~= "table" or #h.wire_names == 0
+           or #h.wire_names > MAX_WIRE_NAMES then
+          return shallow_error(p .. ".wire_names", "must be a non-empty list of at most " .. MAX_WIRE_NAMES)
+        end
+        entry.wire_names = {}
+        for j, w in ipairs(h.wire_names) do
+          if not is_token(w) or FORBIDDEN_MASK[w:lower()] then
+            return shallow_error(p .. ".wire_names[" .. j .. "]", "not a usable header name")
+          end
+          table.insert(entry.wire_names, w)
+        end
+      end
+      table.insert(out.headers, entry)
+    else
+      return shallow_error(p .. ".mode", 'must be "passthrough" or "mask"')
+    end
+  end
+
+  -- A wire name must be unambiguous: it may not equal any declared real
+  -- name, nor be shared by two entries -- otherwise inbound restoration
+  -- could rename a header the application actually sent under that name.
+  local wire_owner = {}
+  for _, e in ipairs(out.headers) do
+    for _, w in ipairs(e.wire_names or {}) do
+      local lw = w:lower()
+      if declared[lw] then
+        return shallow_error("headers", "wire name " .. w .. " collides with a declared header")
+      end
+      if wire_owner[lw] and wire_owner[lw] ~= e.name then
+        return shallow_error("headers", "wire name " .. w .. " is shared by two headers")
+      end
+      wire_owner[lw] = e.name
+    end
+  end
+
+  local meta = m.meta
+  if meta ~= nil then
+    if type(meta) ~= "table" then
+      return shallow_error("meta", "must be an object")
+    end
+    for i, n in ipairs(meta.passthrough or {}) do
+      if type(n) ~= "string" or #n == 0 or #n > MAX_NAME_LEN then
+        return shallow_error("meta.passthrough[" .. i .. "]", "must be a non-empty string")
+      end
+      table.insert(out.meta_passthrough, n)
+    end
+  end
+
+  for i, pin in ipairs(m.pins or {}) do
+    if not VALID_PINS[pin] then
+      return shallow_error("pins[" .. i .. "]", 'unknown facet (allowed: server, user_agent, title)')
+    end
+    out.pins[pin] = true
+  end
+
+  return out
+end
+
+-- Fills in a generated wire-name pool for any mask entry without one.
+-- `gen` returns a fresh header-name candidate; injected so this stays
+-- testable without ngx. Mutates and returns `normalized`.
+function _M.fill_wire_names(normalized, gen)
+  for _, e in ipairs(normalized.headers) do
+    if e.mode == "mask" and not e.wire_names then
+      e.wire_names = {}
+      local used = {}
+      for _, other in ipairs(normalized.headers) do used[other.name:lower()] = true end
+      while #e.wire_names < 8 do
+        local w = gen()
+        if not used[w:lower()] then
+          used[w:lower()] = true
+          table.insert(e.wire_names, w)
+        end
+      end
+    end
+  end
+  return normalized
+end
+
+-- Derived views consumers merge with their own env/profile config.
+function _M.passthrough_headers(normalized)
+  local set = {}
+  for _, e in ipairs(normalized.headers) do
+    if e.mode == "passthrough" then set[e.name:lower()] = true end
+  end
+  return set
+end
+
+-- Every name declared or used on the wire for a declared header: chaff
+-- must never collide with any of these.
+function _M.reserved_headers(normalized)
+  local set = {}
+  for _, e in ipairs(normalized.headers) do
+    set[e.name:lower()] = true
+    for _, w in ipairs(e.wire_names or {}) do set[w:lower()] = true end
+  end
+  return set
+end
+
+-- Entries in header_translate.lua's existing shape (profiles.lua).
+function _M.translations(normalized)
+  local list = {}
+  for _, e in ipairs(normalized.headers) do
+    if e.mode == "mask" then
+      table.insert(list, {
+        real_key = e.name,
+        wire_keys = e.wire_names,
+        value_map = e.mask_value or nil,
+      })
+    end
+  end
+  return list
+end
+
+function _M.meta_passthrough(normalized)
+  local set = {}
+  for _, n in ipairs(normalized.meta_passthrough) do set[n:lower()] = true end
+  return set
+end
+
+local EMPTY = _M.validate({ version = 1 })
+
+---------------------------------------------------------------------
+-- Runtime store (needs ngx). The normalized manifest lives as JSON in a
+-- shared dict so every worker sees the same policy; each worker caches
+-- the decoded form keyed by a version counter.
+---------------------------------------------------------------------
+
+local cache_version, cache_value = -1, EMPTY
+
+local function dict()
+  return ngx.shared.cloaker_declarations
+end
+
+function _M.current()
+  local d = dict()
+  if not d then return EMPTY end
+  local ver = d:get("version")
+  if ver == nil then return EMPTY end
+  if ver ~= cache_version then
+    local cjson = require("cjson.safe")
+    local raw = d:get("manifest")
+    local decoded = raw and cjson.decode(raw)
+    -- Stored by install() after validation, so a decode failure means
+    -- shared-memory corruption; fail open to the last good policy.
+    if decoded then
+      cache_value, cache_version = decoded, ver
+    end
+  end
+  return cache_value
+end
+
+-- Validates and atomically installs a manifest given as JSON text.
+-- Returns true, or nil plus a reason. Never partially applies.
+function _M.install(json_text)
+  local cjson = require("cjson.safe")
+  local decoded, derr = cjson.decode(json_text or "")
+  if decoded == nil then
+    return nil, "invalid JSON: " .. tostring(derr)
+  end
+  local normalized, err = _M.validate(decoded)
+  if not normalized then return nil, err end
+  local core = require("cloaker.init")
+  _M.fill_wire_names(normalized, function()
+    return "X-" .. core.random_string(3 + math.random(0, 6))
+  end)
+  local d = dict()
+  if not d then return nil, "cloaker_declarations shared dict not configured" end
+  local ok, serr = d:set("manifest", cjson.encode(normalized))
+  if not ok then return nil, "store failed: " .. tostring(serr) end
+  d:incr("version", 1, 0)
+  return true
+end
+
+-- Loads CLOAKER_DECLARATIONS_FILE (if set) once at startup; a file that
+-- fails validation is logged and ignored, leaving no declarations.
+function _M.load_file()
+  local path = os.getenv("CLOAKER_DECLARATIONS_FILE")
+  if not path or path == "" then return end
+  local f, err = io.open(path, "r")
+  if not f then
+    ngx.log(ngx.ERR, "cloaker.declarations: cannot read ", path, ": ", err)
+    return
+  end
+  local text = f:read("*a")
+  f:close()
+  local ok, ierr = _M.install(text)
+  if not ok then
+    ngx.log(ngx.ERR, "cloaker.declarations: rejected ", path, ": ", ierr)
+  end
+end
+
+return _M

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "headers": [
+    { "name": "X-Api-Key", "mode": "passthrough" },
+    { "name": "Tomato", "mode": "mask", "wire_names": ["X-Session-Opaque", "X-Nonce-Ref"] },
+    { "name": "X-Trace-Token", "mode": "mask", "mask_value": true }
+  ],
+  "meta": { "passthrough": ["viewport", "charset"] },
+  "pins": []
+}

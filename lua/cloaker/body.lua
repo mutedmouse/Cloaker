@@ -167,7 +167,10 @@ function _M.process(body, content_type)
   local is_json = content_type and content_type:find("application/json", 1, true)
 
   if is_html then
-    body = title.randomize(body)
+    -- Skipped when the application pinned its <title> (declarations.lua).
+    if not require("cloaker.declarations").current().pins.title then
+      body = title.randomize(body)
+    end
     body = meta_chaff.randomize(body)
     body = pad_html(body)
   elseif is_json then

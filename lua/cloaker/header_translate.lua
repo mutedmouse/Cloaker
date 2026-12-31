@@ -35,6 +35,7 @@
 
 local core = require("cloaker.init")
 local profiles = require("cloaker.profiles")
+local declarations = require("cloaker.declarations")
 
 local _M = {}
 
@@ -43,13 +44,23 @@ local value_dict = ngx.shared.cloaker_header_values
 
 -- Built once per worker from profiles.header_translations: real_key
 -- (lowercased) -> the declared entry; wire_key (lowercased) -> real_key.
+-- Rebuilt whenever the declared policy changes (keyed on the decoded
+-- manifest table, which declarations.current() only replaces on a new
+-- install). Operator-set profiles.header_translations and
+-- application-declared masks are merged; operator entries win a conflict.
 local key_map, reverse_key_map, value_keys
+local built_from
 local function build_maps()
-  if key_map then return end
+  local decl = declarations.current()
+  if key_map and built_from == decl then return end
+  built_from = decl
   key_map, reverse_key_map, value_keys = {}, {}, {}
-  for _, entry in ipairs(profiles.header_translations) do
+  local entries = {}
+  for _, e in ipairs(profiles.header_translations) do table.insert(entries, e) end
+  for _, e in ipairs(declarations.translations(decl)) do table.insert(entries, e) end
+  for _, entry in ipairs(entries) do
     local rk = entry.real_key:lower()
-    if entry.wire_keys then
+    if entry.wire_keys and not key_map[rk] then
       key_map[rk] = entry
       for _, wk in ipairs(entry.wire_keys) do
         reverse_key_map[wk:lower()] = entry.real_key
