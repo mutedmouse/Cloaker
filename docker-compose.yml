@@ -125,6 +125,8 @@ services:
     build: *openresty_h2_patched_build
     volumes:
       - ./stream/stream.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      # Optional protocol gateway material (docs/GATEWAY.md); empty = off.
+      - ./gateway/state:/etc/cloaker/gateway:ro
     ports:
       - "8443:8443"
     depends_on: [profile-a, profile-b, profile-c]
