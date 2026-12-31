@@ -16,6 +16,7 @@ services:
         BUILD_HTTP_PROXY: "${CLOAKER_BUILD_HTTP_PROXY:-}"
     volumes:
       - ./nginx/nginx.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
+      - ./nginx/upstream.conf:/etc/cloaker/upstream.conf:ro
       - ./lua:/etc/nginx/lua:ro
     environment:
       - CLOAKER_PROFILE=shared
