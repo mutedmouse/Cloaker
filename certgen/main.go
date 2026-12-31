@@ -44,10 +44,8 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"fmt"
 	"log"
-	"math/big"
 	mrand "math/rand"
 	"net/http"
 	"os"
@@ -69,7 +67,9 @@ var keyTypes = []keyType{
 	{name: "rsa-2048", bits: 2048},
 	{name: "ec-secp384r1", ec: elliptic.P384()},
 	{name: "rsa-3072", bits: 3072},
-	{name: "ec-secp521r1", ec: elliptic.P521()},
+	// No secp521r1: Chromium (and so every Chromium-based browser) does not
+	// implement ECDSA-P521 signatures, so a handshake that landed on such a
+	// slot failed outright (found auditing a real app through a real browser).
 }
 
 type reusableKey struct {
@@ -103,28 +103,42 @@ func generateReusableKeys() ([]reusableKey, error) {
 // window. This is the "resign, don't byte-edit" step -- cheap because the
 // key already exists, but still a fully valid, independently verifiable
 // certificate (self-signed, same as scripts/rotate_certs.sh's model).
-func issueCert(rk reusableKey, cn string, validFor time.Duration) (certPEM, keyPEM []byte, err error) {
-	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
-	if err != nil {
-		return nil, nil, err
-	}
-	notBefore := time.Now().Add(-time.Minute)
+func issueCert(rk reusableKey, _ string, _ time.Duration) (certPEM, keyPEM []byte, err error) {
+	cn := randomHostname()
+	notBefore, notAfter := validityWindow()
+	dnsNames, ipSANs := sanLists(cn)
 	template := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: cn},
-		DNSNames:              []string{cn, "localhost"},
+		SerialNumber:          randomSerial(),
+		Subject:               randomSubject(cn),
+		DNSNames:              dnsNames,
+		IPAddresses:           ipSANs,
 		NotBefore:             notBefore,
-		NotAfter:              notBefore.Add(validFor),
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment | x509.KeyUsageCertSign,
+		NotAfter:              notAfter,
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 	}
+	parent, signer := template, rk.priv
+	var chainDER []byte
+	if inter := pickIntermediate(); inter != nil {
+		// Chains leaf -> random intermediate -> the one trusted root, so the
+		// served issuer name varies per certificate while a client only has
+		// to trust the single root.
+		parent, signer = inter.cert, inter.key
+		chainDER = inter.der
+	} else {
+		template.KeyUsage |= x509.KeyUsageCertSign // self-signed mode
+		template.Issuer = template.Subject
+	}
 
-	der, err := x509.CreateCertificate(rand.Reader, template, template, rk.pub, rk.priv)
+	der, err := x509.CreateCertificate(rand.Reader, template, parent, rk.pub, signer)
 	if err != nil {
 		return nil, nil, fmt.Errorf("signing: %w", err)
 	}
 	certPEM = pemBlock("CERTIFICATE", der)
+	if chainDER != nil {
+		certPEM = append(certPEM, pemBlock("CERTIFICATE", chainDER)...)
+	}
 
 	keyDER, keyType, err := marshalPrivateKey(rk.priv)
 	if err != nil {
@@ -175,15 +189,12 @@ func newProfilePool(profile, certRoot string, size int, maxAge time.Duration) *p
 func (p *profilePool) refillSlot(keys []reusableKey, idx int) error {
 	slotDir := filepath.Join(p.poolDir, fmt.Sprintf("%03d", idx))
 	rk := keys[mrand.Intn(len(keys))]
-	now := time.Now()
-	cn := fmt.Sprintf("cloaker-%s-slot%03d-%d.test", p.profile, idx, now.UnixNano())
-
 	// Issued certs are long-lived relative to how long they'll actually
 	// live in the pool: real retirement happens by use count (files
 	// deleted out from under a perfectly valid, unexpired cert), not by
 	// the cert's own NotAfter. maxAge is only a backstop, so give the
 	// cert itself plenty of headroom.
-	certPEM, keyPEM, err := issueCert(rk, cn, p.maxAge*3)
+	certPEM, keyPEM, err := issueCert(rk, "", 0)
 	if err != nil {
 		return fmt.Errorf("profile %s slot %d: %w", p.profile, idx, err)
 	}
@@ -293,6 +304,12 @@ func main() {
 	// slot and its replacement under normal operation.
 	tick := getenvDuration("CLOAKER_CERT_TICK", 30*time.Second)
 
+	loadExtraSANs()
+	if err := loadOrCreateCA(certRoot); err != nil {
+		log.Fatalf("certgen: CA setup: %v", err)
+	}
+	log.Printf("certgen: %s; SANs also cover %v", describeCA(), extraSANs)
+
 	keys, err := generateReusableKeys()
 	if err != nil {
 		log.Fatalf("certgen: generating reusable keypairs: %v", err)
@@ -309,8 +326,7 @@ func main() {
 			continue
 		}
 		rk := keys[mrand.Intn(len(keys))]
-		cn := fmt.Sprintf("cloaker-%s-fallback.test", profile)
-		certPEM, keyPEM, err := issueCert(rk, cn, 24*time.Hour)
+		certPEM, keyPEM, err := issueCert(rk, "", 0)
 		if err != nil {
 			log.Fatalf("certgen: fallback cert for %s: %v", profile, err)
 		}

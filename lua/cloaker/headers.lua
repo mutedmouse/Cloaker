@@ -50,7 +50,10 @@ function _M.randomize_response_headers()
   -- 3) Sprinkle a random subset of decoy headers so header *count* and
   --    *set* aren't stable fingerprints either.
   for _, decoy in ipairs(profiles.decoy_headers) do
-    if math.random() > 0.5 then
+    -- Never overwrite a header the application itself sent (e.g. its own
+    -- Referrer-Policy / X-Frame-Options): found live that a decoy value
+    -- silently replaced the app's stricter choice about half the time.
+    if ngx.header[decoy.name] == nil and math.random() > 0.5 then
       local value
       if decoy.gen == "uuid" then
         value = core.uuid()
