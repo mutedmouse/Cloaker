@@ -34,14 +34,6 @@ _M.server_values = {
   "cloudflare",
 }
 
--- Pool of favicon byte-blobs (base64) Cloaker will serve round-robin/random
--- for /favicon.ico so the static favicon hash stops being a stable
--- identifier. Replace with real 16x16/32x32 ICOs of your choosing; these
--- are tiny 1x1 transparent-pixel placeholders so the repo stays small.
-_M.favicons_b64 = {
-  "AAABAAEAAQEAAAEAIAAoAAAAFgAAACgAAAABAAAAAgAAAAEAIAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-  "AAABAAEAAQEAAAEAIAAoAAAAFgAAACgAAAABAAAAAgAAAAEAIAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAD//wAA//8AAP//AAD//wAA",
-}
 
 -- Pool of outbound User-Agent strings for egress proxying.
 _M.user_agents = {

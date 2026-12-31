@@ -39,4 +39,32 @@ function _M.random_string(n)
   return table.concat(out)
 end
 
+-- Raw random bytes (any value 0-255), for payloads where arbitrary binary
+-- content is fine -- e.g. favicon.lua's pixel data, which nothing ever
+-- parses for meaning, only hashes.
+function _M.random_bytes(n)
+  _M.ensure_seeded()
+  local out = {}
+  for i = 1, n do
+    out[i] = string.char(math.random(0, 255))
+  end
+  return table.concat(out)
+end
+
+-- Little-endian uint16/uint32 encoding, for building binary file headers
+-- (ICO, etc.) without depending on LuaJIT's string.pack, which isn't
+-- available in every OpenResty build.
+function _M.u16le(n)
+  return string.char(n % 256, math.floor(n / 256) % 256)
+end
+
+function _M.u32le(n)
+  return string.char(
+    n % 256,
+    math.floor(n / 256) % 256,
+    math.floor(n / 65536) % 256,
+    math.floor(n / 16777216) % 256
+  )
+end
+
 return _M

@@ -22,7 +22,7 @@ scrambled.
 
 | Layer | Signal | Module |
 |---|---|---|
-| L7 response | Favicon bytes/hash | `lua/cloaker/favicon.lua` |
+| L7 response | Favicon bytes/hash, **every single request** | `lua/cloaker/favicon.lua` |
 | L7 response | HTTP header names/casing/order, decoy headers | `lua/cloaker/headers.lua` |
 | L7 response | `<title>` text | `lua/cloaker/title.lua` |
 | L7 response | Body padding bytes (non-critical regions only) | `lua/cloaker/body.lua` |
