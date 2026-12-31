@@ -106,7 +106,7 @@ type headerPair struct {
 // names (lowercased) this gateway must never drop, mutate, or use as a
 // chaff name, same contract as lua/cloaker/header_chaff.lua's
 // CLOAKER_TRACKED_HEADERS.
-func trackedHeaders() map[string]bool {
+func trackedHeaders(destHost string) map[string]bool {
 	set := map[string]bool{}
 	raw := os.Getenv("CLOAKER_EGRESS_TRACKED_HEADERS")
 	for _, name := range strings.Split(raw, ",") {
@@ -115,9 +115,12 @@ func trackedHeaders() map[string]bool {
 			set[strings.ToLower(name)] = true
 		}
 	}
-	// Merge the application's own declarations (declarations.go).
+	// Merge the application's own declarations (declarations.go),
+	// global plus anything scoped to this destination (e.g. an API key
+	// only this one known external API expects).
 	decl := currentDeclarations()
-	for name := range decl.passthrough {
+	passthrough, _ := decl.forHost(destHost)
+	for name := range passthrough {
 		set[name] = true
 	}
 	// Chaff must never reuse a declared header's name or any wire name.
@@ -229,12 +232,13 @@ func (s *valueStore) get(wireValue string) (string, bool) {
 	return entry.real, true
 }
 
-func buildTranslationMaps() (keyMap map[string]headerTranslation, reverseKeyMap map[string]string, valueKeys map[string]bool) {
+func buildTranslationMaps(destHost string) (keyMap map[string]headerTranslation, reverseKeyMap map[string]string, valueKeys map[string]bool) {
 	keyMap = map[string]headerTranslation{}
 	reverseKeyMap = map[string]string{}
 	valueKeys = map[string]bool{}
+	_, scopedTranslations := currentDeclarations().forHost(destHost)
 	entries := append([]headerTranslation{}, egressHeaderTranslations...)
-	entries = append(entries, currentDeclarations().translations...)
+	entries = append(entries, scopedTranslations...)
 	for _, entry := range entries {
 		rk := strings.ToLower(entry.realKey)
 		if _, dup := keyMap[rk]; dup {
@@ -256,8 +260,8 @@ func buildTranslationMaps() (keyMap map[string]headerTranslation, reverseKeyMap 
 // translateOutbound: real headers (the application's own, behind this
 // gateway) -> wire form, for anything declared. Everything undeclared
 // passes through unchanged.
-func translateOutbound(headers []headerPair) []headerPair {
-	keyMap, _, valueKeys := buildTranslationMaps()
+func translateOutbound(headers []headerPair, destHost string) []headerPair {
+	keyMap, _, valueKeys := buildTranslationMaps(destHost)
 	out := make([]headerPair, 0, len(headers))
 	for _, h := range headers {
 		lname := strings.ToLower(h.name)
@@ -278,8 +282,8 @@ func translateOutbound(headers []headerPair) []headerPair {
 // translateInbound: wire-form headers (as received from the destination)
 // -> real form, for anything recognized, before the application behind
 // this gateway ever sees them.
-func translateInbound(headers []headerPair) []headerPair {
-	_, reverseKeyMap, _ := buildTranslationMaps()
+func translateInbound(headers []headerPair, destHost string) []headerPair {
+	_, reverseKeyMap, _ := buildTranslationMaps(destHost)
 	out := make([]headerPair, 0, len(headers))
 	for _, h := range headers {
 		lname := strings.ToLower(h.name)

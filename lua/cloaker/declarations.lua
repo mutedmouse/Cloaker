@@ -20,7 +20,11 @@
 --                              "mask_value": true }
 --     ],
 --     "meta": { "passthrough": ["viewport", "charset"] },
---     "pins": ["server", "user_agent", "title"]
+--     "pins": ["server", "user_agent", "title"],
+--     "known_clients": [
+--       { "header": "X-Api-Key", "equals": "<the real value>" },
+--       { "header": "X-Internal-Client", "prefix": "svc-" }
+--     ]
 --   }
 --
 --  - passthrough: name and value arrive byte-identical, end to end.
@@ -35,6 +39,16 @@
 --  - meta.passthrough: <meta> names whose content is never replaced.
 --  - pins: built-in facets left un-randomized: "server", "user_agent",
 --    "title".
+--  - known_clients: how the decoy-landing layer (cloaker.decoy, off by
+--    default -- CLOAKER_DECOY_LANDING) recognizes a request as one of
+--    the application's own known API clients/sessions rather than an
+--    unknown visitor. Each rule names one header and either an exact
+--    value ("equals") or a required prefix ("prefix"); a request matches
+--    if ANY rule's header carries a matching value. No regex/pattern
+--    matching -- keeping this to literal comparisons means a rule can
+--    never be tricked into matching something it didn't name. With no
+--    known_clients declared (or decoy mode off), nothing about request
+--    recognition changes from before this existed.
 --
 -- Who can declare: ONLY the internal side. The manifest enters via a file
 -- (CLOAKER_DECLARATIONS_FILE) or the admin listener in nginx.conf, which
@@ -50,6 +64,8 @@ local _M = {}
 local MAX_HEADERS = 64
 local MAX_WIRE_NAMES = 32
 local MAX_NAME_LEN = 128
+local MAX_KNOWN_CLIENTS = 32
+local MAX_KNOWN_VALUE_LEN = 256
 
 -- Headers whose framing semantics belong to nginx/the connection, not to
 -- application policy; masking them would break the transfer itself.
@@ -82,7 +98,7 @@ function _M.validate(m)
     return shallow_error("version", "must be 1")
   end
 
-  local out = { version = 1, headers = {}, meta_passthrough = {}, pins = {} }
+  local out = { version = 1, headers = {}, meta_passthrough = {}, pins = {}, known_clients = {} }
   local seen = {}       -- every name (declared or wire), lowercased
   local declared = {}   -- declared real names only
 
@@ -168,6 +184,32 @@ function _M.validate(m)
     out.pins[pin] = true
   end
 
+  local known_clients = m.known_clients or {}
+  if type(known_clients) ~= "table" or #known_clients > MAX_KNOWN_CLIENTS then
+    return shallow_error("known_clients", "must be a list of at most " .. MAX_KNOWN_CLIENTS)
+  end
+  for i, k in ipairs(known_clients) do
+    local p = "known_clients[" .. i .. "]"
+    if type(k) ~= "table" or not is_token(k.header) then
+      return shallow_error(p .. ".header", "must be a valid header name")
+    end
+    local has_equals = type(k.equals) == "string"
+    local has_prefix = type(k.prefix) == "string"
+    if has_equals == has_prefix then
+      return shallow_error(p, 'must set exactly one of "equals" or "prefix"')
+    end
+    local value = k.equals or k.prefix
+    if #value == 0 or #value > MAX_KNOWN_VALUE_LEN then
+      return shallow_error(p .. (has_equals and ".equals" or ".prefix"),
+        "must be 1.." .. MAX_KNOWN_VALUE_LEN .. " characters")
+    end
+    table.insert(out.known_clients, {
+      header = k.header,
+      equals = has_equals and k.equals or nil,
+      prefix = has_prefix and k.prefix or nil,
+    })
+  end
+
   return out
 end
 
@@ -231,6 +273,21 @@ function _M.meta_passthrough(normalized)
   local set = {}
   for _, n in ipairs(normalized.meta_passthrough) do set[n:lower()] = true end
   return set
+end
+
+-- True if `headers` (an OpenResty-style case-insensitive header table,
+-- e.g. from ngx.req.get_headers()) matches any declared known_clients
+-- rule. Pure/injectable so this is testable without ngx.
+function _M.is_known_client(normalized, headers)
+  for _, rule in ipairs(normalized.known_clients or {}) do
+    local v = headers[rule.header]
+    if type(v) == "table" then v = v[1] end -- repeated header: check the first
+    if type(v) == "string" then
+      if rule.equals and v == rule.equals then return true end
+      if rule.prefix and v:sub(1, #rule.prefix) == rule.prefix then return true end
+    end
+  end
+  return false
 end
 
 local EMPTY = _M.validate({ version = 1 })
