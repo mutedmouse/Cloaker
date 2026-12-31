@@ -52,6 +52,13 @@ type manifestHeader struct {
 	Mode      string   `json:"mode"`
 	WireNames []string `json:"wire_names"`
 	MaskValue bool     `json:"mask_value"`
+	// Host scopes this entry to one egress destination (exact match,
+	// or a leading "." for a domain and its subdomains, e.g.
+	// ".example.com"). Empty applies to every destination, as before --
+	// existing manifests are unaffected. Ingress declarations.lua has no
+	// equivalent: there's exactly one backend on that side, so nothing
+	// to scope by.
+	Host string `json:"host,omitempty"`
 }
 
 type manifestMeta struct {
@@ -67,10 +74,20 @@ type manifest struct {
 
 // declaredPolicy is the validated, derived form consumers read.
 type declaredPolicy struct {
-	passthrough  map[string]bool // lowercased names
-	reserved     map[string]bool // declared + wire names, lowercased
+	passthrough  map[string]bool // lowercased names, host == ""
+	reserved     map[string]bool // declared + wire names, lowercased, every host
 	translations []headerTranslation
 	pins         map[string]bool
+	scoped       []scopedHeader // host != ""
+}
+
+// scopedHeader is a declaration that only applies to one egress
+// destination (see manifestHeader.Host).
+type scopedHeader struct {
+	host        string // lowercased; "" never appears here
+	passthrough bool
+	name        string            // header name, passthrough entries
+	translation headerTranslation // mask entries
 }
 
 func emptyPolicy() *declaredPolicy {
@@ -79,6 +96,41 @@ func emptyPolicy() *declaredPolicy {
 		reserved:    map[string]bool{},
 		pins:        map[string]bool{},
 	}
+}
+
+// hostMatches reports whether destHost (the real egress destination,
+// already lowercased) is covered by scope, which is either an exact
+// hostname or a ".example.com"-style domain suffix.
+func hostMatches(scope, destHost string) bool {
+	if scope == "" {
+		return true
+	}
+	if strings.HasPrefix(scope, ".") {
+		return destHost == scope[1:] || strings.HasSuffix(destHost, scope)
+	}
+	return destHost == scope
+}
+
+// forHost returns the subset of policy that applies to destHost: the
+// global (unscoped) entries plus any scoped entries matching it.
+func (p *declaredPolicy) forHost(destHost string) (passthrough map[string]bool, translations []headerTranslation) {
+	destHost = strings.ToLower(destHost)
+	passthrough = map[string]bool{}
+	for name := range p.passthrough {
+		passthrough[name] = true
+	}
+	translations = append(translations, p.translations...)
+	for _, s := range p.scoped {
+		if !hostMatches(s.host, destHost) {
+			continue
+		}
+		if s.passthrough {
+			passthrough[strings.ToLower(s.name)] = true
+		} else {
+			translations = append(translations, s.translation)
+		}
+	}
+	return passthrough, translations
 }
 
 // parseManifest validates raw manifest JSON. Pure; mirrors
@@ -95,24 +147,35 @@ func parseManifest(raw []byte) (*declaredPolicy, error) {
 		return nil, fmt.Errorf("headers: at most %d", declMaxHeaders)
 	}
 	p := emptyPolicy()
-	declared := map[string]bool{}
+	declared := map[string]bool{} // key is name, or "host\x00name" when scoped
 	for i, h := range m.Headers {
 		at := fmt.Sprintf("headers[%d]", i+1)
 		if !isHeaderToken(h.Name) {
 			return nil, fmt.Errorf("%s.name: must be a valid header name", at)
 		}
 		ln := strings.ToLower(h.Name)
-		if declared[ln] {
-			return nil, fmt.Errorf("%s.name: declared twice: %s", at, h.Name)
+		host := strings.ToLower(strings.TrimSpace(h.Host))
+		dedupeKey := host + "\x00" + ln
+		if declared[dedupeKey] {
+			if host == "" {
+				return nil, fmt.Errorf("%s.name: declared twice: %s", at, h.Name)
+			}
+			return nil, fmt.Errorf("%s.name: declared twice for host %s: %s", at, host, h.Name)
 		}
-		declared[ln] = true
-		p.reserved[ln] = true
+		declared[dedupeKey] = true
+		if host == "" {
+			p.reserved[ln] = true
+		}
 		switch h.Mode {
 		case "passthrough":
 			if len(h.WireNames) > 0 || h.MaskValue {
 				return nil, fmt.Errorf("%s: passthrough takes no wire_names or mask_value", at)
 			}
-			p.passthrough[ln] = true
+			if host == "" {
+				p.passthrough[ln] = true
+			} else {
+				p.scoped = append(p.scoped, scopedHeader{host: host, passthrough: true, name: h.Name})
+			}
 		case "mask":
 			if declForbiddenMask[ln] {
 				return nil, fmt.Errorf("%s.name: %s cannot be masked (connection framing)", at, h.Name)
@@ -125,9 +188,12 @@ func parseManifest(raw []byte) (*declaredPolicy, error) {
 					return nil, fmt.Errorf("%s.wire_names[%d]: not a usable header name", at, j+1)
 				}
 			}
-			p.translations = append(p.translations, headerTranslation{
-				realKey: h.Name, wireKeys: h.WireNames, valueMap: h.MaskValue,
-			})
+			t := headerTranslation{realKey: h.Name, wireKeys: h.WireNames, valueMap: h.MaskValue}
+			if host == "" {
+				p.translations = append(p.translations, t)
+			} else {
+				p.scoped = append(p.scoped, scopedHeader{host: host, translation: t})
+			}
 		default:
 			return nil, fmt.Errorf(`%s.mode: must be "passthrough" or "mask"`, at)
 		}
@@ -136,7 +202,7 @@ func parseManifest(raw []byte) (*declaredPolicy, error) {
 	for i := range p.translations {
 		for _, w := range p.translations[i].wireKeys {
 			lw := strings.ToLower(w)
-			if declared[lw] {
+			if declared["\x00"+lw] {
 				return nil, fmt.Errorf("wire name %s collides with a declared header", w)
 			}
 			if o, ok := owner[lw]; ok && o != p.translations[i].realKey {
@@ -147,12 +213,14 @@ func parseManifest(raw []byte) (*declaredPolicy, error) {
 	}
 	// Mask entries with no wire_names get a generated pool, held in
 	// memory for this process (single-process gateway, so no sharing).
-	for i := range p.translations {
-		t := &p.translations[i]
+	// Scoped mask entries (declared for one destination host) get the
+	// same treatment -- "mode": "mask" with nothing else set must still
+	// do something, not silently no-op just because it's host-scoped.
+	fillPool := func(t *headerTranslation) {
 		for len(t.wireKeys) == 0 {
 			for len(t.wireKeys) < 8 {
 				w := "X-" + randomAlnum(3+rand.Intn(7))
-				if !declared[strings.ToLower(w)] && owner[strings.ToLower(w)] == "" {
+				if !declared["\x00"+strings.ToLower(w)] && owner[strings.ToLower(w)] == "" {
 					owner[strings.ToLower(w)] = t.realKey
 					t.wireKeys = append(t.wireKeys, w)
 				}
@@ -160,6 +228,14 @@ func parseManifest(raw []byte) (*declaredPolicy, error) {
 		}
 		for _, w := range t.wireKeys {
 			p.reserved[strings.ToLower(w)] = true
+		}
+	}
+	for i := range p.translations {
+		fillPool(&p.translations[i])
+	}
+	for i := range p.scoped {
+		if !p.scoped[i].passthrough {
+			fillPool(&p.scoped[i].translation)
 		}
 	}
 	if m.Meta != nil {

@@ -218,7 +218,7 @@ func relayOverFreshUTLSConn(req *http.Request, sniHost, targetHostPort string, c
 	// tracked-header preservation, chaff, and key/value translation (see
 	// header_policy.go): this is "things we originated," in Andrew's
 	// framing, hidden/chaffed from the real destination's view.
-	applyOutboundHeaderPolicy(req.Header)
+	applyOutboundHeaderPolicy(req.Header, sniHost)
 	req.RequestURI = ""
 	if err := req.Write(uConn); err != nil {
 		return err
@@ -235,7 +235,7 @@ func relayOverFreshUTLSConn(req *http.Request, sniHost, targetHostPort string, c
 	// earlier leg, or a declared wire key name) before the application
 	// behind this gateway ever sees it. No chaff added here: chaff
 	// exists to vary what *we* present outbound, not what we receive.
-	applyInboundHeaderPolicy(resp.Header)
+	applyInboundHeaderPolicy(resp.Header, sniHost)
 
 	return resp.Write(clientSide.(io.Writer))
 }
@@ -243,10 +243,10 @@ func relayOverFreshUTLSConn(req *http.Request, sniHost, targetHostPort string, c
 // applyOutboundHeaderPolicy mutates h in place: tracked headers survive
 // untouched, declared translations go real -> wire, a random chaff slate
 // is added, and the whole combined set is reordered. See header_policy.go.
-func applyOutboundHeaderPolicy(h http.Header) {
-	tracked := trackedHeaders()
+func applyOutboundHeaderPolicy(h http.Header, destHost string) {
+	tracked := trackedHeaders(destHost)
 	real := filterHeaderPairs(headerPairsFrom(h))
-	translated := translateOutbound(real)
+	translated := translateOutbound(real, destHost)
 	chaff := generateChaff(tracked, headerChaffMax())
 	combined := append(translated, chaff...)
 	shuffleHeaders(combined)
@@ -256,9 +256,9 @@ func applyOutboundHeaderPolicy(h http.Header) {
 // applyInboundHeaderPolicy mutates h in place: declared translations go
 // wire -> real. No chaff, no reordering -- this is the application
 // behind the gateway receiving its own response, not wire-facing traffic.
-func applyInboundHeaderPolicy(h http.Header) {
+func applyInboundHeaderPolicy(h http.Header, destHost string) {
 	real := filterHeaderPairs(headerPairsFrom(h))
-	translated := translateInbound(real)
+	translated := translateInbound(real, destHost)
 	applyHeaderPairs(h, translated)
 }
 

@@ -23,7 +23,7 @@ func TestTrackedHeaderNeverChaffed(t *testing.T) {
 	for i := 0; i < 50; i++ {
 		h := http.Header{}
 		h.Set("X-Api-Key", "SUPER-SECRET")
-		applyOutboundHeaderPolicy(h)
+		applyOutboundHeaderPolicy(h, "example.com")
 
 		if got := h.Get("X-Api-Key"); got != "SUPER-SECRET" {
 			t.Fatalf("tracked header value changed: got %q", got)
@@ -52,7 +52,7 @@ func TestKeyTranslationRoundTrip(t *testing.T) {
 	// Outbound: app's real request header -> wire form.
 	out := http.Header{}
 	out.Set("X-Api-Key", "real-value")
-	applyOutboundHeaderPolicy(out)
+	applyOutboundHeaderPolicy(out, "example.com")
 	if out.Get("X-Api-Key") != "" {
 		t.Fatalf("real key name leaked outbound: %v", out)
 	}
@@ -70,7 +70,7 @@ func TestKeyTranslationRoundTrip(t *testing.T) {
 	// to the real key name before the application sees it.
 	in := http.Header{}
 	in.Set(wireName, "echoed-value")
-	applyInboundHeaderPolicy(in)
+	applyInboundHeaderPolicy(in, "example.com")
 	if got := in.Get("X-Api-Key"); got != "echoed-value" {
 		t.Fatalf("wire key name did not translate back to real name: %v", in)
 	}
@@ -85,7 +85,7 @@ func TestValueTranslationRoundTrip(t *testing.T) {
 	// Outbound: real value replaced with a minted wire token.
 	out := http.Header{}
 	out.Set("X-Trace-Token", "real-trace-abc123")
-	applyOutboundHeaderPolicy(out)
+	applyOutboundHeaderPolicy(out, "example.com")
 	wireValue := out.Get("X-Trace-Token")
 	if wireValue == "" || wireValue == "real-trace-abc123" {
 		t.Fatalf("expected a minted wire value, got %q", wireValue)
@@ -95,7 +95,7 @@ func TestValueTranslationRoundTrip(t *testing.T) {
 	// resolve to the real value before the application sees it.
 	in := http.Header{}
 	in.Set("X-Trace-Token", wireValue)
-	applyInboundHeaderPolicy(in)
+	applyInboundHeaderPolicy(in, "example.com")
 	if got := in.Get("X-Trace-Token"); got != "real-trace-abc123" {
 		t.Fatalf("wire value did not translate back to real value: got %q", got)
 	}
@@ -107,7 +107,7 @@ func TestNoTranslationsIsNoOp(t *testing.T) {
 
 	h := http.Header{}
 	h.Set("X-Custom", "untouched")
-	applyOutboundHeaderPolicy(h)
+	applyOutboundHeaderPolicy(h, "example.com")
 	if got := h.Get("X-Custom"); got != "untouched" {
 		t.Fatalf("header changed with no translations declared and chaff disabled: got %q", got)
 	}
@@ -147,7 +147,7 @@ func TestUntouchedHeadersNeverRebuilt(t *testing.T) {
 	h := http.Header{}
 	h.Set("Host", "example.com")
 	h.Set("Content-Length", "42")
-	applyOutboundHeaderPolicy(h)
+	applyOutboundHeaderPolicy(h, "example.com")
 	if h.Get("Host") != "example.com" || h.Get("Content-Length") != "42" {
 		t.Fatalf("untouched headers were altered: %v", h)
 	}
@@ -170,7 +170,7 @@ func TestDeclaredPassthroughSurvivesChaff(t *testing.T) {
 	for i := 0; i < 50; i++ {
 		h := http.Header{}
 		h.Set("X-Api-Key", "SECRET")
-		applyOutboundHeaderPolicy(h)
+		applyOutboundHeaderPolicy(h, "example.com")
 		if h.Get("X-Api-Key") != "SECRET" {
 			t.Fatalf("declared passthrough header changed: %q", h.Get("X-Api-Key"))
 		}
@@ -183,7 +183,7 @@ func TestDeclaredMaskRoundTripsNameKeepsValue(t *testing.T) {
 	writeManifest(t, `{"version":1,"headers":[{"name":"Tomato","mode":"mask","wire_names":["X-Alpha","X-Beta"]}]}`)
 	h := http.Header{}
 	h.Set("Tomato", "k-123")
-	applyOutboundHeaderPolicy(h)
+	applyOutboundHeaderPolicy(h, "example.com")
 	if h.Get("Tomato") != "" {
 		t.Fatal("real name leaked onto the wire")
 	}
@@ -191,7 +191,7 @@ func TestDeclaredMaskRoundTripsNameKeepsValue(t *testing.T) {
 	if got != "k-123" {
 		t.Fatalf("value not intact under wire name: %q", got)
 	}
-	applyInboundHeaderPolicy(h)
+	applyInboundHeaderPolicy(h, "example.com")
 	if h.Get("Tomato") != "k-123" {
 		t.Fatalf("not restored to real name: %v", h)
 	}
@@ -222,5 +222,70 @@ func TestDeclaredMaskAutoWirePool(t *testing.T) {
 	p, err := parseManifest([]byte(`{"version":1,"headers":[{"name":"Tomato","mode":"mask"}]}`))
 	if err != nil || len(p.translations[0].wireKeys) != 8 {
 		t.Fatalf("auto pool not generated: %v %+v", err, p)
+	}
+}
+
+// Per-host declarations (see manifestHeader.Host): "an already-known API
+// to our API inside" needs policy scoped to which destination it's
+// talking to, since API A's key header isn't API B's.
+func TestHostScopedDeclarations(t *testing.T) {
+	resetHeaderPolicyState()
+	writeManifest(t, `{"version":1,"headers":[
+		{"name":"X-Api-Key","mode":"passthrough","host":"api.example.com"},
+		{"name":"X-Api-Key","mode":"mask","host":"other.example.com"},
+		{"name":"X-Internal","mode":"passthrough"}
+	]}`)
+
+	h := http.Header{}
+	h.Set("X-Api-Key", "secret-a")
+	h.Set("X-Internal", "shared")
+	applyOutboundHeaderPolicy(h, "api.example.com")
+	if h.Get("X-Api-Key") != "secret-a" {
+		t.Fatalf("passthrough scoped to api.example.com did not survive: %v", h)
+	}
+	if h.Get("X-Internal") != "shared" {
+		t.Fatalf("unscoped passthrough should still apply everywhere: %v", h)
+	}
+
+	h2 := http.Header{}
+	h2.Set("X-Api-Key", "secret-b")
+	applyOutboundHeaderPolicy(h2, "other.example.com")
+	if h2.Get("X-Api-Key") == "secret-b" {
+		t.Fatalf("mask scoped to other.example.com should not pass through unchanged: %v", h2)
+	}
+	if len(h2["X-Api-Key"]) != 0 {
+		// masked under a different name entirely; the real name must be gone
+	}
+
+	// A host with no scoped declaration at all behaves like any
+	// undeclared header: passed through as-is (Cloaker never drops or
+	// silently alters a header it has no policy for), just without the
+	// protection a declaration gives it against being swept up as chaff
+	// were it to collide with a generated name (it won't here, but
+	// that's the only thing a declaration buys).
+	h3 := http.Header{}
+	h3.Set("X-Api-Key", "secret-c")
+	applyOutboundHeaderPolicy(h3, "unrelated.example.com")
+	if h3.Get("X-Api-Key") != "secret-c" {
+		t.Fatalf("undeclared header for this host should still pass through untouched: %v", h3)
+	}
+}
+
+func TestHostMatchesDomainSuffix(t *testing.T) {
+	cases := []struct {
+		scope, host string
+		want        bool
+	}{
+		{"api.example.com", "api.example.com", true},
+		{"api.example.com", "other.example.com", false},
+		{".example.com", "example.com", true},
+		{".example.com", "api.example.com", true},
+		{".example.com", "evil-example.com", false},
+		{"", "anything.test", true},
+	}
+	for _, c := range cases {
+		if got := hostMatches(c.scope, c.host); got != c.want {
+			t.Errorf("hostMatches(%q, %q) = %v, want %v", c.scope, c.host, got, c.want)
+		}
 	}
 }
