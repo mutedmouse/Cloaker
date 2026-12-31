@@ -63,13 +63,122 @@ _M.server_values = {
 }
 
 
--- Pool of outbound User-Agent strings for egress proxying.
-_M.user_agents = {
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
-  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
+-- User-Agent generation for egress proxying (lua/cloaker/useragent.lua).
+--
+-- Not a pool of complete, fixed strings anymore -- a small set of real
+-- browser/OS *families* ("seeded labels"), each combined with randomized
+-- version-number permutations within the range that family's real
+-- browser actually ships, so the generator draws from a genuinely large
+-- combinatorial space (platform label x OS version x browser version x,
+-- for Chromium builds, the trailing build/patch numbers) instead of
+-- repeating one of a handful of exact strings forever.
+--
+-- Each family is internally consistent (a real Chrome-on-Windows UA
+-- looks like a real Chrome-on-Windows UA, never e.g. an iOS platform
+-- label paired with a desktop Chrome product token) -- varying only what
+-- genuinely varies between real installs of that family: the OS version,
+-- and the browser's own version numbers.
+_M.ua_families = {
+  -- Chrome on Windows.
+  {
+    platforms = { "Windows NT 10.0; Win64; x64", "Windows NT 11.0; Win64; x64" },
+    webkit = "537.36",
+    chrome_major = { 118, 131 },
+    build = function(platform, webkit, chrome)
+      return string.format(
+        "Mozilla/5.0 (%s) AppleWebKit/%s (KHTML, like Gecko) Chrome/%s Safari/%s",
+        platform, webkit, chrome, webkit
+      )
+    end,
+  },
+  -- Edge on Windows: Chrome's own UA plus a trailing Edg/ token at the
+  -- same version band, since Edge is Chromium-based and keeps step with
+  -- it -- a real Edge UA is never far from the Chrome version it ships.
+  {
+    platforms = { "Windows NT 10.0; Win64; x64", "Windows NT 11.0; Win64; x64" },
+    webkit = "537.36",
+    chrome_major = { 118, 131 },
+    build = function(platform, webkit, chrome)
+      return string.format(
+        "Mozilla/5.0 (%s) AppleWebKit/%s (KHTML, like Gecko) Chrome/%s Safari/%s Edg/%s",
+        platform, webkit, chrome, webkit, chrome
+      )
+    end,
+  },
+  -- Chrome on Linux.
+  {
+    platforms = { "X11; Linux x86_64" },
+    webkit = "537.36",
+    chrome_major = { 118, 131 },
+    build = function(platform, webkit, chrome)
+      return string.format(
+        "Mozilla/5.0 (%s) AppleWebKit/%s (KHTML, like Gecko) Chrome/%s Safari/%s",
+        platform, webkit, chrome, webkit
+      )
+    end,
+  },
+  -- Chrome on Android: the platform label itself carries a randomized
+  -- OS version and device model, same "seeded label" idea applied one
+  -- level deeper.
+  {
+    platforms_gen = function(core)
+      local android_versions = { "12", "13", "14" }
+      local devices = { "Pixel 7", "Pixel 8", "SM-G991B", "SM-S911B", "Pixel 6a" }
+      return string.format("Linux; Android %s; %s", core.pick(android_versions), core.pick(devices))
+    end,
+    webkit = "537.36",
+    chrome_major = { 118, 131 },
+    build = function(platform, webkit, chrome)
+      return string.format(
+        "Mozilla/5.0 (%s) AppleWebKit/%s (KHTML, like Gecko) Chrome/%s Mobile Safari/%s",
+        platform, webkit, chrome, webkit
+      )
+    end,
+  },
+  -- Safari on macOS: its own webkit/version numbering, not Chrome's.
+  {
+    platforms = { "Macintosh; Intel Mac OS X 10_15_7", "Macintosh; Intel Mac OS X 14_4_1" },
+    webkit_versions = { "605.1.15", "605.1.16", "605.1.17" },
+    safari_versions = { "16.6", "17.0", "17.4", "17.5" },
+    build = function(platform, webkit, safari_version)
+      return string.format(
+        "Mozilla/5.0 (%s) AppleWebKit/%s (KHTML, like Gecko) Version/%s Safari/%s",
+        platform, webkit, safari_version, webkit
+      )
+    end,
+  },
+  -- Safari on iOS: its own platform-label version pool (iOS version),
+  -- and Safari's "Mobile/" build-tag token real iOS UAs carry.
+  {
+    platforms_gen = function(core)
+      local ios_versions = { "16_6", "17_0", "17_4", "17_5" }
+      return string.format("iPhone; CPU iPhone OS %s like Mac OS X", core.pick(ios_versions))
+    end,
+    webkit_versions = { "605.1.15" },
+    safari_versions = { "16.6", "17.0", "17.4", "17.5" },
+    build = function(platform, webkit, safari_version)
+      return string.format(
+        "Mozilla/5.0 (%s) AppleWebKit/%s (KHTML, like Gecko) Version/%s Mobile/15E148 Safari/604.1",
+        platform, webkit, safari_version
+      )
+    end,
+  },
+  -- Firefox on Windows/Linux: its own UA shape entirely (rv:/Gecko
+  -- token), no AppleWebKit component at all -- a real Firefox UA never
+  -- has one, so this family doesn't share the webkit field with the
+  -- Chromium-based families above.
+  {
+    platforms = { "Windows NT 10.0; Win64; x64", "X11; Linux x86_64" },
+    firefox_major = { 115, 133 },
+    build = function(platform, _, firefox)
+      return string.format(
+        "Mozilla/5.0 (%s; rv:%s) Gecko/20100101 Firefox/%s",
+        platform, firefox, firefox
+      )
+    end,
+  },
 }
+
 
 -- Pool of page-title replacements for the <title> randomizer.
 _M.titles = {

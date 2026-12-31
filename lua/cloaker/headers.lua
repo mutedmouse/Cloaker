@@ -9,14 +9,16 @@
 local core = require("cloaker.init")
 local profiles = require("cloaker.profiles")
 local header_chaff = require("cloaker.header_chaff")
+local useragent = require("cloaker.useragent")
 
 local _M = {}
 
 function _M.randomize_request_headers()
-  -- Egress/outbound use: rotate User-Agent on the proxied request before it
-  -- reaches the upstream/external service.
-  local ua = core.pick(profiles.user_agents)
-  ngx.req.set_header("User-Agent", ua)
+  -- Egress/outbound use: rotate User-Agent on the proxied request before
+  -- it reaches the upstream/external service. See lua/cloaker/
+  -- useragent.lua: generated from a real browser/OS family plus
+  -- randomized version numbers, not picked whole from a small fixed pool.
+  ngx.req.set_header("User-Agent", useragent.generate())
 end
 
 function _M.randomize_response_headers()

@@ -80,31 +80,80 @@ local function pad_html(body)
   return body
 end
 
+-- Byte offsets of every *structural* comma in a JSON document -- i.e.
+-- every comma that is actual JSON syntax (an array/object separator),
+-- never one that merely happens to appear inside a quoted string's own
+-- content. Getting this wrong is a real correctness bug, not a cosmetic
+-- one: a comma inside a string literal is part of that string's value,
+-- so inserting "insignificant whitespace" right after it doesn't pad the
+-- document, it corrupts the string's actual content (found live --
+-- see docs/ARCHITECTURE.md). A single left-to-right scan tracking
+-- whether we're currently inside a quoted string (and correctly treating
+-- a `"` preceded by an odd run of backslashes as an escaped quote, not a
+-- real string boundary) is enough to tell the two apart.
+local function structural_comma_positions(body)
+  local positions = {}
+  local in_string = false
+  local i = 1
+  local len = #body
+  while i <= len do
+    local byte = body:byte(i)
+    if in_string then
+      if byte == 0x5C then -- backslash: the following byte is escaped,
+        i = i + 1          -- skip it outright so an escaped quote/backslash
+                            -- can never be misread as a string boundary.
+      elseif byte == 0x22 then -- unescaped double quote: string ends.
+        in_string = false
+      end
+    else
+      if byte == 0x22 then
+        in_string = true
+      elseif byte == 0x2C then -- ","
+        table.insert(positions, i)
+      end
+    end
+    i = i + 1
+  end
+  return positions
+end
+
 local function pad_json(body)
-  -- Only safe for JSON: insert whitespace runs between a comma and the
-  -- next token. Valid per RFC 8259 (insignificant whitespace). Targets a
-  -- random comma occurrence per block (not always the first) so the
-  -- flood spreads through the body instead of piling up in one spot;
-  -- capped at the number of commas actually present, so a tiny JSON body
-  -- still gets flooded as much as its own structure allows.
-  local _, total_commas = body:gsub(",", ",")
-  if total_commas == 0 then
+  -- Only safe for JSON: insert whitespace runs right after a *structural*
+  -- comma. Valid per RFC 8259 (insignificant whitespace between tokens).
+  -- Targets a random occurrence per block (not always the first) so the
+  -- flood spreads through the document instead of piling up in one spot;
+  -- capped at the number of structural commas actually present, so a
+  -- tiny JSON body still gets flooded as much as its own structure
+  -- allows, and a body with none (or only commas inside strings) is left
+  -- untouched rather than corrupted.
+  local positions = structural_comma_positions(body)
+  if #positions == 0 then
     return body
   end
   local n = math.random(0, chaff_block_max())
   local block_max = chaff_block_bytes_max()
-  for _ = 1, n do
-    local target = math.random(1, total_commas)
-    local seen = 0
-    body = body:gsub(",", function(c)
-      seen = seen + 1
-      if seen == target then
-        return c .. string.rep(" ", math.random(1, block_max))
-      end
-      return c
-    end)
+  -- Pick up to n distinct structural commas to pad after -- distinct so
+  -- the flood actually spreads across different spots rather than
+  -- potentially stacking repeat whitespace at the same one.
+  local chosen = {}
+  local picks = math.min(n, #positions)
+  local pool = { table.unpack(positions) }
+  for _ = 1, picks do
+    local idx = math.random(1, #pool)
+    chosen[pool[idx]] = string.rep(" ", math.random(1, block_max))
+    table.remove(pool, idx)
   end
-  return body
+  if next(chosen) == nil then
+    return body
+  end
+  local out = {}
+  for i = 1, #body do
+    table.insert(out, body:sub(i, i))
+    if chosen[i] then
+      table.insert(out, chosen[i])
+    end
+  end
+  return table.concat(out)
 end
 
 -- content_type: the response Content-Type, used to choose a body-safe

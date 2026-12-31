@@ -281,6 +281,25 @@ still parses cleanly at every size (`json.load` against three separate
 fetches). Full regression (`tests/smoke.sh`) still passes with no
 critical-field drift.
 
+A real correctness bug surfaced while verifying the User-Agent generator
+below against this endpoint, worth its own callout: `pad_json`'s original
+version targeted *any* comma in the raw JSON text to insert whitespace
+after, with no regard for whether that comma was real JSON syntax (an
+array/object separator) or just a character that happened to appear
+inside a quoted string's own content -- a `User-Agent` value containing a
+literal `,` (every Chromium-style UA has one, in "KHTML, like Gecko") got
+whitespace injected *into the middle of that string's actual content*,
+visibly garbling it in a live response. Still syntactically valid JSON,
+which is exactly why it wasn't caught by the "does it still parse"
+check above -- it's a data-integrity bug, not a syntax one. Fixed with
+`structural_comma_positions`: a single left-to-right scan that tracks
+whether the cursor is currently inside a quoted string (correctly
+treating a quote preceded by an odd run of backslashes as escaped, not a
+real boundary) and only returns commas found *outside* any string.
+Padding now only ever lands after real JSON syntax. Re-verified live: the
+same endpoint's `User-Agent` echo comes back byte-identical to what was
+sent, repeatedly, with the body's total size still varying as before.
+
 ## Full-Unicode randomization (`core.random_unicode_string`, `egress`'s `randomUnicodeString`)
 
 Andrew's ask: every chameleon method that generates random text should
@@ -349,6 +368,43 @@ codepoints, and at least one non-ASCII codepoint actually appearing) and
 live packet-level success, not just the unit test in isolation. Full
 regression (`tests/smoke.sh`, `tests/smoke_egress.sh`) passes clean on
 both sides.
+
+## User-Agent: seeded labels + randomized version permutations (`lua/cloaker/useragent.lua`)
+
+Replaced a pool of 4 complete, fixed User-Agent strings with a generator:
+`profiles.ua_families` declares a small set of real browser/OS
+*families* (Chrome/Windows, Edge/Windows, Chrome/Linux, Chrome/Android,
+Safari/macOS, Safari/iOS, Firefox/Windows+Linux) -- Andrew's "seeded
+labels." Each family combines its platform label with independently
+randomized version numbers within the range that family's real browser
+actually ships ("randomized version/permutation combinations"): a
+Chromium-style four-part version (major within the family's declared
+range, a random build/patch pair in the band real Chrome builds use,
+minor always 0 -- genuine stable-channel Chrome versions are too),
+Firefox's simpler major.0 scheme, or Safari's own (looser-correlated)
+webkit/Version-number pairing.
+
+Deliberately never cross-bred: each family's own `build` function only
+ever sees platform/version inputs from its own declared pools, so a
+generated string always stays internally consistent with something a
+real browser actually sends -- an iOS platform label is never paired
+with a desktop Chrome product token, Firefox never gets an AppleWebKit
+component (real Firefox UAs never have one), Edge's trailing `Edg/`
+token always tracks the same Chrome version the rest of that string
+uses (real Edge does this -- it's Chromium-based and ships in lockstep).
+
+Found and fixed a real bug while verifying this live, not in the
+generator itself but in something it exposed: see the body-chaff
+section above for `pad_json`'s string-content corruption bug, caught
+because a generated `User-Agent` value's own literal comma ("KHTML,
+like Gecko") was getting whitespace injected into it by the previous
+(wrong) comma-targeting logic.
+
+Verified live: 20 consecutive requests through `/__debug/headers`
+(request-side User-Agent rotation, the existing egress/upstream-proxying
+use case) produced 20 distinct strings, every declared family
+represented, each one a plausible real-world UA -- not just "20 random
+byte strings," confirmed by reading them.
 
 ## Request flow (one connection)
 

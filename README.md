@@ -28,7 +28,7 @@ scrambled.
 | L7 request + response | Header key/value translation (round-trip, wire form never the real one) | `lua/cloaker/header_translate.lua` |
 | L7 response | `<title>` text | `lua/cloaker/title.lua` |
 | L7 response | Body chaff flooding -- size + hash vary every request (critical fields tracked, never touched) | `lua/cloaker/body.lua` |
-| L7 request (egress/upstream) | `User-Agent` | `lua/cloaker/useragent.lua` |
+| L7 request (egress/upstream) | `User-Agent`: seeded browser/OS families, randomized version permutations | `lua/cloaker/useragent.lua` |
 | L7 | Response wire chunk-boundary randomization (count/size vary per request) | `lua/cloaker/padding.lua` |
 | L4/TLS | Certificate identity + chain, **per connection**, continuously-churning pool | `lua/cloaker/cert_pool.lua`, `certgen/` |
 | L4/TLS | Cipher suite / extension order / ALPN (drives JA4S & JARM) | `tls/profiles/*.conf`, `stream/stream.conf` |
