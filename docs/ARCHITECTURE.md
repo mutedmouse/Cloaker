@@ -443,15 +443,17 @@ this is deliberately the exact same tracked/chaff model as
 `header_chaff.lua`, moved from HTTP headers to `<meta>` tags inside
 `<head>`:
 
-- **Tracked** (`profiles.meta_tracked_names`, e.g. `viewport`,
-  `charset`): whatever the real backend emits for these is extracted and
-  carried forward byte-for-byte -- real page behavior (viewport sizing,
-  charset decoding) depends on them. Like a tracked header, only the
-  *content* is protected; a tracked meta's *position* among the final
-  set of meta tags still gets reordered along with everything else
-  (nothing depends on *where* in `<head>` a given meta tag sits, only
-  that it's present -- the same "order carries no semantic meaning"
-  argument `header_chaff.lua` makes for HTTP headers).
+- **Tracked** -- operator-declared (`CLOAKER_META_TRACKED`, a
+  comma-separated list, e.g. `viewport,charset`): empty by default,
+  mirroring `CLOAKER_TRACKED_HEADERS`'s exact pattern. Whatever the real
+  backend emits for a declared name is extracted and carried forward
+  byte-for-byte -- real page behavior (viewport sizing, charset decoding)
+  depends on it. Like a tracked header, only the *content* is protected;
+  a tracked meta's *position* among the final set of meta tags still
+  gets reordered along with everything else (nothing depends on *where*
+  in `<head>` a given meta tag sits, only that it's present -- the same
+  "order carries no semantic meaning" argument `header_chaff.lua` makes
+  for HTTP headers).
 - **Chaff**: a random (0 to `CLOAKER_META_CHAFF_MAX`) flood from the
   same two categories as header chaff -- "garbage" (made-up name, full-
   Unicode made-up content) and "legit name, ridiculous value" (a real
@@ -484,6 +486,45 @@ This completes the full roadmap item list: full-Unicode randomization,
 IP TTL, response chunk-boundary randomization, User-Agent seeded
 families, title randomization, and meta-tag randomization are all now
 implemented and live-verified.
+
+### Follow-up: tracking is opt-in, not assumed
+
+Andrew's follow-up ask: "when viewport and charset are not required,
+those will randomize and resequence too." The original version hardcoded
+`viewport`/`charset` as always-tracked, which meant Cloaker was assuming
+they were required rather than an operator declaring it. Removed
+`profiles.meta_tracked_names` entirely and replaced it with
+`CLOAKER_META_TRACKED`, read the same way `header_chaff.lua` reads
+`CLOAKER_TRACKED_HEADERS` -- a comma-separated list, empty by default, so
+by default *nothing* is treated as required.
+
+This also required a real behavioral change, not just moving the same
+list into an env var: previously, every existing meta tag (tracked or
+not) was preserved byte-for-byte, and "tracked" only meant "exempt from
+chaff *name* collisions" -- there was no existing mechanism that ever
+replaced an existing tag's value. Now, a tag whose name isn't in
+`CLOAKER_META_TRACKED` keeps its real name (so it still reads as, say, a
+`viewport` tag) but has its *value* replaced with a chaff-style value
+(`parse_meta`/`retagged_with_chaff_value` in `meta_chaff.lua`), in
+addition to still being reordered -- matching Andrew's "randomize and
+resequence too," not resequencing alone.
+
+Documented as a real, deliberate tradeoff rather than a side effect: a
+`viewport`/`charset` tag genuinely affects how a real browser
+renders/decodes a page, so an operator who doesn't declare one of those
+names in `CLOAKER_META_TRACKED` is choosing to let Cloaker present a
+randomized value there -- the exact same tradeoff `CLOAKER_TRACKED_HEADERS`
+already makes for a header an operator forgets to declare, just applied
+consistently to meta tags too.
+
+Verified live both ways: with `CLOAKER_META_TRACKED` unset (the
+shipped default), repeated requests showed both the `viewport` and
+`charset` tags present with their names intact but values now randomized
+differently each time; with `CLOAKER_META_TRACKED=viewport,charset` set,
+both tags came back with their real values byte-identical across
+repeated requests, confirming the opt-in protection still works exactly
+as before when an operator declares it. Full regression
+(`tests/smoke.sh`, `tests/smoke_egress.sh`) still passes.
 
 ## Request flow (one connection)
 

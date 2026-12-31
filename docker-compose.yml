@@ -29,9 +29,13 @@ services:
       # - CLOAKER_CHUNK_SIZE_MIN=64
       # - CLOAKER_CHUNK_SIZE_MAX=2048
       # Meta-tag chaff defaults (0-6 chaff <meta> tags) are active out of
-      # the box -- see lua/cloaker/meta_chaff.lua. profiles.
-      # meta_tracked_names (viewport, charset) are never touched or used
-      # as chaff names regardless of this setting:
+      # the box -- see lua/cloaker/meta_chaff.lua. Example only, left
+      # unset by default: a comma-separated list of meta names (e.g.
+      # viewport, charset) this deployment's real page behavior depends
+      # on, that must never have their value replaced or be used as a
+      # chaff name. Unset means nothing is exempt -- every meta tag's
+      # value is fair game, including viewport/charset:
+      # - CLOAKER_META_TRACKED=viewport,charset
       # - CLOAKER_META_CHAFF_MAX=6
     depends_on: [demo-backend]
     networks: [cloaker]

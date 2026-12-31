@@ -234,19 +234,16 @@ _M.critical_field_patterns = {
 }
 
 -- <meta> tag randomization (lua/cloaker/meta_chaff.lua), same tracked/
--- chaff split as chaff_garbage_headers/chaff_legit_names above:
---  - meta_tracked_names: `name="..."` values that must survive byte-
---    identical wherever they appear in <head> -- real page behavior
---    (viewport sizing, charset decoding) depends on these, exactly like
---    CLOAKER_TRACKED_HEADERS for an API key a backend requires.
+-- chaff split as chaff_garbage_headers/chaff_legit_names above. Which
+-- meta names are tracked (exempt from value replacement) is declared via
+-- CLOAKER_META_TRACKED, not listed here -- same env-driven,
+-- empty-by-default pattern as CLOAKER_TRACKED_HEADERS, so an operator
+-- opts a name like "viewport" or "charset" in explicitly rather than
+-- Cloaker assuming it by default.
 --  - meta_chaff_garbage: made-up name + made-up (full-Unicode) content.
 --  - meta_chaff_legit_names + meta_chaff_ridiculous_values: real meta
 --    names a real page might plausibly declare, paired with a value no
 --    real page ever would.
-_M.meta_tracked_names = {
-  "viewport", "charset",
-}
-
 _M.meta_chaff_garbage = {
   "zqlm-trace", "orbital-sync", "fathom-depth", "quanta-echo",
   "harbor-token", "vellum-state", "drift-session", "glyph-seq",
