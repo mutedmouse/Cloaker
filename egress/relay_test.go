@@ -118,3 +118,26 @@ func TestShuffledWriteIsValidAndVaries(t *testing.T) {
 }
 
 func bufioReader(b []byte) *bufio.Reader { return bufio.NewReader(bytes.NewReader(b)) }
+
+func TestRandomTTLRangeAndOverrides(t *testing.T) {
+	t.Setenv("CLOAKER_EGRESS_TTL", "")
+	seen := map[int]bool{}
+	for i := 0; i < 400; i++ {
+		ttl, ok := randomTTL()
+		if !ok || !((ttl >= 57 && ttl <= 64) || (ttl >= 121 && ttl <= 128)) {
+			t.Fatalf("ttl %d (ok=%v) outside expected ranges", ttl, ok)
+		}
+		seen[ttl] = true
+	}
+	if len(seen) < 8 {
+		t.Fatalf("only %d distinct TTLs in 400 draws", len(seen))
+	}
+	t.Setenv("CLOAKER_EGRESS_TTL", "keep")
+	if _, ok := randomTTL(); ok {
+		t.Fatal("keep should leave the kernel default")
+	}
+	t.Setenv("CLOAKER_EGRESS_TTL", "77")
+	if ttl, ok := randomTTL(); !ok || ttl != 77 {
+		t.Fatalf("pin failed: %d %v", ttl, ok)
+	}
+}

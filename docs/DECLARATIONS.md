@@ -96,6 +96,16 @@ What the destination then sees instead of the tool:
   plain `http://` URLs as well as HTTPS.
 * Headers you declare for the host (an API key, your own client marker)
   arrive unchanged.
+* The TCP SYN itself is varied per connection, set before `connect()`
+  so nothing changes mid-handshake: the initial TTL is 64 or 128 minus up
+  to 7 hops (`CLOAKER_EGRESS_TTL=keep` to leave the kernel's value, or a
+  number to pin it), and the advertised window and window-scale come from
+  a randomized receive buffer (observed windows 11680, 23360, 48180,
+  65535 with scale 0 to 7; `CLOAKER_EGRESS_WINDOW=keep` to disable). The
+  buffer is raised to 4 MB once connected so downloads are not throttled
+  by the small startup value, which is not benchmarked on a high-latency
+  link. TCP option *order* is fixed by the kernel here; only the inbound
+  `ja4t-mangler` reorders it.
 * Still tool-shaped: `Accept: */*` and `Accept-Encoding: identity` are
   left alone, because changing the encoding would break clients that
   cannot decode it.

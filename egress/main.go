@@ -159,7 +159,7 @@ func handleConnect(ca *certAuthority, w http.ResponseWriter, r *http.Request) {
 }
 
 func relayOverFreshUTLSConn(req *http.Request, sniHost, targetHostPort string, clientSide io.Writer) error {
-	rawConn, err := net.DialTimeout("tcp", targetHostPort, 10*time.Second)
+	rawConn, err := dialMasked(targetHostPort, 10*time.Second)
 	if err != nil {
 		return err
 	}
@@ -283,7 +283,7 @@ func handlePlainForward(w http.ResponseWriter, r *http.Request) {
 	outReq.Header.Set("Connection", "close")
 	prepareOutbound(outReq, host, randomBaseHello())
 
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, port), 10*time.Second)
+	conn, err := dialMasked(net.JoinHostPort(host, port), 10*time.Second)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
