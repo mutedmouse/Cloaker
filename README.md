@@ -28,7 +28,7 @@ scrambled.
 | L7 response | Body padding bytes (non-critical regions only) | `lua/cloaker/body.lua` |
 | L7 request (egress/upstream) | `User-Agent` | `lua/cloaker/useragent.lua` |
 | L7 | Response byte-length jitter / chunk fuzzing | `lua/cloaker/padding.lua` |
-| L4/TLS | Certificate identity + chain | `tls/profiles/*`, `scripts/rotate_certs.sh` |
+| L4/TLS | Certificate identity + chain, **per connection** | `lua/cloaker/cert_pool.lua`, `scripts/rotate_certs.sh` |
 | L4/TLS | Cipher suite / extension order / ALPN (drives JA4S & JARM) | `tls/profiles/*.conf`, `stream/stream.conf` |
 | L4 (best-effort) | JA4T-relevant TCP options | `docs/FINGERPRINTING.md` (kernel-level, documented limits) |
 
@@ -50,11 +50,17 @@ docker compose up --build
 curl -vk https://localhost:8443/ # observe randomized headers/favicon/title
 ```
 
-Each `docker compose up` cycles the upstream TLS profile nginx talks with
-(see `stream/stream.conf`), so repeated connections present different
-cipher/extension orderings to a JARM/JA4S scanner. Run
-`scripts/rotate_certs.sh` on a timer (cron/systemd-timer) to rotate leaf
-certs independently of restarts.
+`stream/stream.conf` randomly routes each new connection to one of three
+TLS profiles with different cipher/extension orderings, so repeated scans
+see a distribution of JARM/JA4S values. Independently of that, every
+single handshake -- regardless of which profile answers it -- presents a
+different certificate, picked at request time from a pool
+`scripts/rotate_certs.sh` pre-generates (`lua/cloaker/cert_pool.lua` does
+the picking, via `ssl_certificate_by_lua_block`; see
+`docs/ARCHITECTURE.md`). Run `scripts/rotate_certs.sh` on a timer
+(cron/systemd-timer) for a fresh pool; the profile containers need a
+restart (not just a reload) to pick up a newly-generated pool, since it's
+cached per worker process on first use.
 
 See `docs/ARCHITECTURE.md` for how the pieces fit together and
 `docs/FINGERPRINTING.md` for what each fingerprinting technique actually

@@ -22,6 +22,20 @@ extension order, ALPN. This *is* fully inside nginx's control per
 distinct TLS profiles behind the `stream{}` router (see ARCHITECTURE.md) —
 each profile yields a different, legitimately-negotiated JA4S value.
 
+The negotiated-parameters part of JA4S (cipher/protocol/extension order) is
+still fixed per TLS profile's `listen ... ssl` context -- that's a classic
+nginx/OpenSSL limit, not something per-connection. The **certificate**
+identity behind it is a different story: `lua/cloaker/cert_pool.lua` runs
+in `ssl_certificate_by_lua_block`, which fires once per handshake, *before*
+the ServerHello is built, so it picks a genuinely different cert/key pair
+from a pre-generated pool (`scripts/rotate_certs.sh`) for every single
+connection -- varying key type, curve, CN/SAN, and validity window each
+time, with no config reload. So within one TLS profile, a scanner sees a
+stable cipher/extension fingerprint but a rotating certificate; across the
+three profiles, it sees a distribution of both. Verified empirically:
+20 handshakes against the demo stack surfaced 12 distinct certificate
+subjects.
+
 ## JARM
 JARM sends 10 crafted ClientHellos with varying TLS versions/cipher
 orders/extensions and hashes the pattern of ServerHello responses. Like

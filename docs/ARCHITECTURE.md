@@ -46,6 +46,35 @@ Each profile's own `http{}` layer then applies the same Lua camouflage
 modules, so L7 signals vary independently of which TLS profile answered the
 handshake.
 
+## Per-connection certificate rotation (`ssl_certificate_by_lua_block`)
+
+The cipher/protocol/ALPN half of a TLS profile is genuinely fixed per
+`listen ... ssl` context -- that's the nginx limitation the three-profile
+design above works around. The **certificate** half doesn't have to share
+that limitation: OpenResty's `ssl_certificate_by_lua_block` runs Lua once
+per handshake, before the ServerHello (and therefore before the
+certificate) is built. `lua/cloaker/cert_pool.lua` uses that hook to pick a
+random cert/key pair out of a pool (`scripts/rotate_certs.sh` pre-generates
+one per profile, varying key type, curve, CN/SAN, and validity window) for
+*every single connection*, with `ngx.ssl.clear_certs()` +
+`ngx.ssl.set_cert()`/`set_priv_key()` -- no reload, no restart, no second
+TLS termination. Each profile still has a static `ssl_certificate` /
+`ssl_certificate_key` pair configured as a fallback (used only if the pool
+is empty or a pool entry fails to parse); in normal operation it's never
+reached.
+
+One operational note this took a live debugging pass to find: OpenResty
+worker processes run unprivileged (`nobody` by default), unlike the
+privileged master process that reads a *static* `ssl_certificate_key`
+before dropping privileges. Pool private keys are read at request time
+from inside the already-unprivileged worker, so they need to be
+world-readable (`rotate_certs.sh` does this with `chmod 644`) -- a
+`0600`-root-owned key, the openssl default, is simply invisible to that
+worker and fails the handshake. These are ephemeral, frequently-rotated
+self-signed research certs, not long-lived production secrets, so that
+tradeoff is fine here; don't carry the same permissions model over if you
+swap in real issued certs.
+
 ## Request flow (one connection)
 
 1. TCP SYN lands on the `stream{}` listener (`stream/stream.conf`).

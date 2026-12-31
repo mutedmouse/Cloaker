@@ -21,6 +21,7 @@ services:
     volumes:
       - ./tls/profiles/profile-a.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
       - ./tls/certs/profile-a:/etc/cloaker/certs/profile-a:ro
+      - ./lua:/etc/nginx/lua:ro
     depends_on: [camouflage]
     networks: [cloaker]
 
@@ -29,6 +30,7 @@ services:
     volumes:
       - ./tls/profiles/profile-b.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
       - ./tls/certs/profile-b:/etc/cloaker/certs/profile-b:ro
+      - ./lua:/etc/nginx/lua:ro
     depends_on: [camouflage]
     networks: [cloaker]
 
@@ -37,6 +39,7 @@ services:
     volumes:
       - ./tls/profiles/profile-c.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
       - ./tls/certs/profile-c:/etc/cloaker/certs/profile-c:ro
+      - ./lua:/etc/nginx/lua:ro
     depends_on: [camouflage]
     networks: [cloaker]
 
