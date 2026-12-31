@@ -131,9 +131,9 @@ local METHOD_CONST = {
 
 -- Upload "valve": CLOAKER_MAX_BODY ("5m", "100m", "2g", bytes; "0" or
 -- "unlimited" = only nginx's hard 2g ceiling). Default 100m, deliberately
--- above common app defaults (Redmine 5m, Jira 10m, WordPress 64m) so the
--- proxy never rejects what the app itself would accept; set it to what the
--- app enforces (docs/PROFILER.md suggests a value) to mimic it, or higher.
+-- above typical app upload limits so the proxy never rejects what the app
+-- itself would accept; set it to what the app enforces (docs/PROFILER.md
+-- suggests a value, see tools/cloaker_profile.py) to mimic it, or higher.
 local function parse_size(v)
   if not v or v == "" then return 100 * 1024 * 1024 end
   v = v:lower()
