@@ -33,8 +33,7 @@ into content that must not change — treat it as a release blocker.
 Requires Docker:
 
 ```bash
-./scripts/rotate_certs.sh
-docker compose up --build -d
+docker compose up --build -d   # certgen mints the TLS cert pool automatically
 ./tests/smoke.sh 10        # fires 10 requests, reports what varied
 docker compose down
 ```
@@ -73,8 +72,9 @@ for _ in range(10):
 ```
 
 Each `Flags [S.]` line's `options [...]` should show a different order
-across connections. `scripts/rotate_certs.sh`'s TLS-profile split has
-nothing to do with this check -- JA4T lives entirely below TLS.
+across connections. The TLS cert pool and TLS-profile split (`certgen/`,
+`tls/profiles/*.conf`) have nothing to do with this check -- JA4T lives
+entirely below TLS.
 
 ## Outbound JA4 check (`tests/smoke_egress.sh`)
 

@@ -107,13 +107,41 @@ nginx/OpenSSL limit, not something per-connection. The **certificate**
 identity behind it is a different story: `lua/cloaker/cert_pool.lua` runs
 in `ssl_certificate_by_lua_block`, which fires once per handshake, *before*
 the ServerHello is built, so it picks a genuinely different cert/key pair
-from a pre-generated pool (`scripts/rotate_certs.sh`) for every single
-connection -- varying key type, curve, CN/SAN, and validity window each
-time, with no config reload. So within one TLS profile, a scanner sees a
-stable cipher/extension fingerprint but a rotating certificate; across the
-three profiles, it sees a distribution of both. Verified empirically:
-20 handshakes against the demo stack surfaced 12 distinct certificate
-subjects.
+from a continuously-churning pool for every single connection -- varying
+key type, curve, CN/SAN, and validity window each time, with no config
+reload. So within one TLS profile, a scanner sees a stable cipher/extension
+fingerprint but a rotating certificate; across the three profiles, it sees
+a distribution of both. Verified empirically: 20 handshakes against the
+demo stack surfaced 12 distinct certificate subjects.
+
+The pool itself is **use-count-retired, not time-based**: `certgen/` is a
+small always-on daemon that mints fresh certs (reusing one of a handful of
+pre-generated keypairs -- key generation is the expensive part, resigning
+is cheap -- each with a new serial/CN/SAN/validity) to keep each profile's
+pool topped up at a configurable size (`CLOAKER_CERT_POOL_SIZE`, default
+2000/profile). `cert_pool.lua` tracks how many times each pool slot has
+been handed out via a cross-worker shared dict (`ngx.shared.DICT` -- a
+plain Lua table would NOT be shared across OpenResty's separate worker
+processes); once a slot crosses `CLOAKER_CERT_MAX_USES` (default 50), that
+worker deletes the slot's cert/key files and resets its counter. `certgen`
+notices the gap on its next tick (`CLOAKER_CERT_TICK`, default 5s) and
+mints a replacement into the same slot -- a "hire" to fill the "retired"
+slot's seat, in Andrew's framing. Verified live end-to-end at small scale
+(pool size 5, max 3 uses): watched specific slots get retired and reissued
+with new serials within one tick, repeatedly, with no restart. Byte-editing
+a cert after it's signed isn't viable -- every field that matters (serial,
+validity, SAN, public key) sits inside the one blob the signature actually
+covers, so any post-signature edit invalidates it; cheap resigning with a
+reused key gets the same practical mutability without breaking validity.
+
+One measured, real tradeoff: `cert_pool.lua` re-scans the pool from disk
+every `CLOAKER_CERT_POOL_REFRESH_SECONDS` (default 10s) per worker, and at
+the full 2000-cert/profile default, that cold-cache parse (`parse_pem_cert`
++ `parse_pem_priv_key` over up to 2000 files, no yield points) blocks that
+worker for roughly 180-250ms -- measured directly, not estimated. This
+recurs once per worker per refresh interval, not per request; it's exposed
+as a tunable specifically so it's a documented, adjustable cost rather than
+a hidden one.
 
 ## JARM
 JARM sends 10 crafted ClientHellos with varying TLS versions/cipher
@@ -160,9 +188,9 @@ Residual limitation: window size and MSS *values* and the window-scale
 *shift value* itself still don't rotate (changing those risks protocol
 correctness, as above) -- only option order does. A sufficiently
 sophisticated JA4T-based detector that ignores option order and keys only
-on those values would still see a stable fingerprint. `scripts/rotate_certs.sh`'s
+on those values would still see a stable fingerprint. The TLS cert pool and
 TLS-profile split (vastly different `ssl_ecdh_curve`/`ssl_protocols`
-choices) doesn't help here either, since JA4T lives entirely below TLS.
+choices) don't help here either, since JA4T lives entirely below TLS.
 
 ## Header/body/favicon/title heuristics
 Fully inside Cloaker's control (`lua/cloaker/*`). These defeat naive

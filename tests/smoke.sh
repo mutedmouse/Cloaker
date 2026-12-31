@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Cloaker smoke test: hits the running demo stack N times and reports
-# which signals actually varied. Run after `docker compose up` and
-# `./scripts/rotate_certs.sh`.
+# which signals actually varied. Run after `docker compose up --build`
+# (certgen mints the TLS cert pool automatically, no separate step needed).
 #
 # Usage: ./tests/smoke.sh [N] [host:port]
 

@@ -28,7 +28,7 @@ scrambled.
 | L7 response | Body padding bytes (non-critical regions only) | `lua/cloaker/body.lua` |
 | L7 request (egress/upstream) | `User-Agent` | `lua/cloaker/useragent.lua` |
 | L7 | Response byte-length jitter / chunk fuzzing | `lua/cloaker/padding.lua` |
-| L4/TLS | Certificate identity + chain, **per connection** | `lua/cloaker/cert_pool.lua`, `scripts/rotate_certs.sh` |
+| L4/TLS | Certificate identity + chain, **per connection**, continuously-churning pool | `lua/cloaker/cert_pool.lua`, `certgen/` |
 | L4/TLS | Cipher suite / extension order / ALPN (drives JA4S & JARM) | `tls/profiles/*.conf`, `stream/stream.conf` |
 | L4/TCP | TCP option order (drives JA4T), **per connection** | `tcpfp/ja4t_mangler.py` (NFQUEUE sidecar, not nginx -- see docs) |
 | Outbound TLS (egress) | Client ClientHello shape (drives outbound JA4), **per connection** | `egress/` (uTLS-based CONNECT gateway, not nginx -- see docs) |
@@ -46,8 +46,7 @@ comments, and filler bytes are mutated.
 
 ```bash
 cp .env.example .env
-./scripts/rotate_certs.sh        # generate the initial TLS profile certs
-docker compose up --build
+docker compose up --build        # certgen mints the cert pool automatically
 curl -vk https://localhost:8443/ # observe randomized headers/favicon/title
 ```
 
@@ -55,13 +54,16 @@ curl -vk https://localhost:8443/ # observe randomized headers/favicon/title
 TLS profiles with different cipher/extension orderings, so repeated scans
 see a distribution of JARM/JA4S values. Independently of that, every
 single handshake -- regardless of which profile answers it -- presents a
-different certificate, picked at request time from a pool
-`scripts/rotate_certs.sh` pre-generates (`lua/cloaker/cert_pool.lua` does
-the picking, via `ssl_certificate_by_lua_block`; see
-`docs/ARCHITECTURE.md`). Run `scripts/rotate_certs.sh` on a timer
-(cron/systemd-timer) for a fresh pool; the profile containers need a
-restart (not just a reload) to pick up a newly-generated pool, since it's
-cached per worker process on first use.
+different certificate, picked at request time from a live, continuously
+self-replenishing pool (`lua/cloaker/cert_pool.lua` does the picking, via
+`ssl_certificate_by_lua_block`; `certgen/` is a small always-on daemon
+that keeps each profile's pool topped up; see `docs/ARCHITECTURE.md`).
+Each cert in the pool is retired (deleted) after a configurable number of
+uses (`CLOAKER_CERT_MAX_USES`, default 50) -- not on a timer -- and
+`certgen` notices the gap and mints a fresh replacement into that slot
+within one tick (`CLOAKER_CERT_TICK`, default 5s). No restart is needed
+for this to keep working; the pool itself is re-scanned from disk every
+`CLOAKER_CERT_POOL_REFRESH_SECONDS` (default 10s) by each nginx worker.
 
 `docker compose up` also starts `ja4t-mangler`, a small privileged sidecar
 (needs `NET_ADMIN`/`NET_RAW`) that reorders the TCP options on every

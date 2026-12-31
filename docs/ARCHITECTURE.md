@@ -54,21 +54,58 @@ design above works around. The **certificate** half doesn't have to share
 that limitation: OpenResty's `ssl_certificate_by_lua_block` runs Lua once
 per handshake, before the ServerHello (and therefore before the
 certificate) is built. `lua/cloaker/cert_pool.lua` uses that hook to pick a
-random cert/key pair out of a pool (`scripts/rotate_certs.sh` pre-generates
-one per profile, varying key type, curve, CN/SAN, and validity window) for
-*every single connection*, with `ngx.ssl.clear_certs()` +
-`ngx.ssl.set_cert()`/`set_priv_key()` -- no reload, no restart, no second
-TLS termination. Each profile still has a static `ssl_certificate` /
-`ssl_certificate_key` pair configured as a fallback (used only if the pool
-is empty or a pool entry fails to parse); in normal operation it's never
-reached.
+random cert/key pair out of a pool, varying key type, curve, CN/SAN, and
+validity window, for *every single connection*, with
+`ngx.ssl.clear_certs()` + `ngx.ssl.set_cert()`/`set_priv_key()` -- no
+reload, no restart, no second TLS termination. Each profile still has a
+static `ssl_certificate` / `ssl_certificate_key` pair configured as a
+fallback (used only if the pool is empty or a pool entry fails to parse);
+in normal operation it's never reached.
+
+The pool itself is kept full by `certgen/`, a small standalone Go daemon
+(no external deps) that runs continuously alongside the stack, not a
+one-shot script. It generates a handful of reusable keypairs once at
+startup (keygen is the expensive step; issuing a fresh self-signed cert
+around a reused key -- new serial, CN, SAN, validity each time -- is
+cheap, which is what makes this a live pool instead of a batch job) and
+keeps each profile's pool directory (`tls/certs/<profile>/pool/NNN/`)
+topped up to `CLOAKER_CERT_POOL_SIZE` (default 2000) on a tick
+(`CLOAKER_CERT_TICK`, default 5s).
+
+Retirement is use-count-based, not time-based, per Andrew's "conference
+that can only fit N people -- every time one leaves, another is let in"
+framing: `cert_pool.lua` tracks per-slot use counts in a
+`lua_shared_dict` (`ngx.shared.cloaker_cert_usage`), which is shared
+across all of a worker process's siblings -- a plain Lua table is NOT,
+since each OpenResty worker runs its own private Lua VM. Once a slot's
+counter reaches `CLOAKER_CERT_MAX_USES` (default 50), that worker deletes
+the slot's cert/key files itself (the pool volume mount can no longer be
+`:ro` for this reason) and resets the counter. `certgen` is deliberately
+stateless -- it never tracks usage itself, just notices a slot's files are
+missing on its next tick and mints a replacement into that same slot
+number. A generous `CLOAKER_CERT_MAX_AGE` (default 2h) exists purely as a
+safety net for a cold slot that's never selected, not as the primary
+retirement trigger.
+
+Getting this right took three real bugs, found only by testing live
+TLS handshakes end-to-end rather than trusting the code in isolation:
+an `ngx.notice` typo (should be `ngx.NOTICE`) crashed the Lua handler
+on every retirement attempt, silently masking the next two bugs; the
+pool's bind mounts were `:ro`, so worker-side deletes failed with
+`Permission denied`; and even after making the mount read-write,
+`certgen`'s `os.MkdirAll(dir, 0o777)` was still silently downgraded to
+`0o755` by the container's default umask (standard POSIX `mkdir()`
+behavior, not Go-specific) -- fixed with an explicit `os.Chmod` after
+`MkdirAll`, since `Chmod` sets the exact mode regardless of umask.
+Verified live afterward: specific slots were observed being retired and
+reissued with new serials within one tick, repeatedly, with no restart.
 
 One operational note this took a live debugging pass to find: OpenResty
 worker processes run unprivileged (`nobody` by default), unlike the
 privileged master process that reads a *static* `ssl_certificate_key`
 before dropping privileges. Pool private keys are read at request time
 from inside the already-unprivileged worker, so they need to be
-world-readable (`rotate_certs.sh` does this with `chmod 644`) -- a
+world-readable (`certgen` writes them `0644`) -- a
 `0600`-root-owned key, the openssl default, is simply invisible to that
 worker and fails the handshake. These are ephemeral, frequently-rotated
 self-signed research certs, not long-lived production secrets, so that

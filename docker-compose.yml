@@ -16,31 +16,64 @@ services:
     depends_on: [demo-backend]
     networks: [cloaker]
 
+  # Continuously generates and churns the TLS certificate pool each
+  # profile's ssl_certificate_by_lua_block picks from (see
+  # lua/cloaker/cert_pool.lua, docs/ARCHITECTURE.md). Replaces the old
+  # one-shot scripts/rotate_certs.sh: instead of batch-regenerating a
+  # static pool that needed a restart to pick up, this runs forever,
+  # expiring and refilling individual slots on its own schedule. The
+  # healthcheck is load-bearing: profile-a/b/c's `ssl_certificate`
+  # directive needs their static fallback cert file to exist the moment
+  # nginx starts, and certgen writes that synchronously before anything
+  # else -- `depends_on: condition: service_healthy` below makes sure
+  # that's already happened before the profile containers start.
+  certgen:
+    build: ./certgen
+    volumes:
+      - ./tls/certs:/etc/cloaker/certs
+    networks: [cloaker]
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /etc/cloaker/certs/profile-a/fullchain.pem && test -f /etc/cloaker/certs/profile-b/fullchain.pem && test -f /etc/cloaker/certs/profile-c/fullchain.pem"]
+      interval: 2s
+      retries: 20
+
   profile-a:
     image: openresty/openresty:alpine
     volumes:
       - ./tls/profiles/profile-a.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
-      - ./tls/certs/profile-a:/etc/cloaker/certs/profile-a:ro
+      - ./tls/certs/profile-a:/etc/cloaker/certs/profile-a
       - ./lua:/etc/nginx/lua:ro
-    depends_on: [camouflage]
+    depends_on:
+      camouflage:
+        condition: service_started
+      certgen:
+        condition: service_healthy
     networks: [cloaker]
 
   profile-b:
     image: openresty/openresty:alpine
     volumes:
       - ./tls/profiles/profile-b.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
-      - ./tls/certs/profile-b:/etc/cloaker/certs/profile-b:ro
+      - ./tls/certs/profile-b:/etc/cloaker/certs/profile-b
       - ./lua:/etc/nginx/lua:ro
-    depends_on: [camouflage]
+    depends_on:
+      camouflage:
+        condition: service_started
+      certgen:
+        condition: service_healthy
     networks: [cloaker]
 
   profile-c:
     image: openresty/openresty:alpine
     volumes:
       - ./tls/profiles/profile-c.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
-      - ./tls/certs/profile-c:/etc/cloaker/certs/profile-c:ro
+      - ./tls/certs/profile-c:/etc/cloaker/certs/profile-c
       - ./lua:/etc/nginx/lua:ro
-    depends_on: [camouflage]
+    depends_on:
+      camouflage:
+        condition: service_started
+      certgen:
+        condition: service_healthy
     networks: [cloaker]
 
   # L4 front door: the only service exposed to the host. Routes each
