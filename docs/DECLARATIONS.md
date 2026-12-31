@@ -63,7 +63,10 @@ curl -H "Authorization: Bearer $CLOAKER_ADMIN_TOKEN" http://camouflage:8081/__cl
   gateway; give explicit `wire_names` if both ends must agree.
 * Under the file path, worker 0 installs the file at start, so the first
   requests during startup may see no declarations.
-* Not exercised against a live OpenResty in this change: the Lua logic is
-  covered by `tests/unit/declarations_test.py` (stubbed `ngx`) and the Go
-  side by `egress` tests; the admin listener and nginx wiring need the
-  compose smoke test.
+* Verified live against stock OpenResty (not the h2-patched image): file
+  load via init_worker, passthrough byte-identical, masked name restored
+  across workers, runtime PUT replacing policy across workers, invalid
+  PUT rejected with the old policy kept, admin 401 without/with a wrong
+  token, 403 from a non-private source, 404 on the public listener,
+  8081 not published. Unit tests: `tests/unit/declarations_test.py`;
+  Go: `egress` tests.
