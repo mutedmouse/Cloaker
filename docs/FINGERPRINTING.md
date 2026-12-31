@@ -47,16 +47,43 @@ protocol floor, curve list, and whether TLS 1.3 is offered) or JARM may
 still collapse several profiles to the same hash.
 
 ## JA4T / JA4TScan (TCP fingerprint)
-JA4T fingerprints TCP-layer behavior: initial window size, TCP options
-order, MSS, window scaling factor. This is **kernel TCP/IP stack**
-territory, not nginx's. nginx cannot rotate it per-connection. The only
-levers are host-wide `sysctl` settings (`net.ipv4.tcp_window_scaling`,
-congestion control algorithm, etc.) or running profile backends in
-network namespaces/containers with deliberately different sysctl profiles
-and routing connections to them the same way TLS profiles are routed. A
-starting point is sketched in `scripts/README-ja4t.md`; treat it as a
-research stub, not a finished rotation mechanism — validate independently
-before relying on it for a test.
+JA4T fingerprints TCP-layer behavior: initial window size, TCP options (in
+wire order), MSS, window scaling factor. This is **kernel TCP/IP stack**
+territory -- the SYN-ACK is fully built and sent by the kernel before
+nginx's process is even scheduled to `accept()` the connection, so nothing
+inside nginx (not even a custom build) can touch it. It needs a mechanism
+one layer below nginx entirely.
+
+`tcpfp/ja4t_mangler.py` is that mechanism: a small NFQUEUE-based daemon
+(`tcpfp/`, wired in as the `ja4t-mangler` service, sharing `stream-router`'s
+network namespace via `network_mode: "service:stream-router"` with
+`NET_ADMIN`/`NET_RAW`) that intercepts every outgoing SYN-ACK on the public
+port and **reorders its TCP options** before it leaves the box. It
+deliberately does *not* change any negotiated value (window size, MSS,
+window-scale shift, timestamp) -- only their order and NOP padding
+placement, which is semantically meaningless to TCP (options are a set,
+not a sequence with positional meaning) but is exactly what JA4T hashes.
+Changing a *value* instead would be unsafe: e.g. lying about the window
+scale factor on the wire would desync the client's understanding of our
+window field from what our own kernel still actually enforces internally.
+See `docs/ARCHITECTURE.md` for the full safety model and a real permissions
+bug (worker-readable private keys) this uncovered along the way.
+
+Verified empirically: capturing real SYN-ACKs leaving the `stream-router`
+container's own kernel stack (not through Docker's host port-forwarding,
+which has its own userspace relay that doesn't represent what an external
+scanner sees -- see ARCHITECTURE.md) across 6 connections showed 6 distinct
+TCP option orderings. A full TCP handshake plus bidirectional data transfer
+over a mutated SYN-ACK was separately confirmed to complete correctly
+before this was wired into the stack at all.
+
+Residual limitation: window size and MSS *values* and the window-scale
+*shift value* itself still don't rotate (changing those risks protocol
+correctness, as above) -- only option order does. A sufficiently
+sophisticated JA4T-based detector that ignores option order and keys only
+on those values would still see a stable fingerprint. `scripts/rotate_certs.sh`'s
+TLS-profile split (vastly different `ssl_ecdh_curve`/`ssl_protocols`
+choices) doesn't help here either, since JA4T lives entirely below TLS.
 
 ## Header/body/favicon/title heuristics
 Fully inside Cloaker's control (`lua/cloaker/*`). These defeat naive

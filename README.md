@@ -30,7 +30,7 @@ scrambled.
 | L7 | Response byte-length jitter / chunk fuzzing | `lua/cloaker/padding.lua` |
 | L4/TLS | Certificate identity + chain, **per connection** | `lua/cloaker/cert_pool.lua`, `scripts/rotate_certs.sh` |
 | L4/TLS | Cipher suite / extension order / ALPN (drives JA4S & JARM) | `tls/profiles/*.conf`, `stream/stream.conf` |
-| L4 (best-effort) | JA4T-relevant TCP options | `docs/FINGERPRINTING.md` (kernel-level, documented limits) |
+| L4/TCP | TCP option order (drives JA4T), **per connection** | `tcpfp/ja4t_mangler.py` (NFQUEUE sidecar, not nginx -- see docs) |
 
 ## Critical-field integrity
 
@@ -61,6 +61,13 @@ the picking, via `ssl_certificate_by_lua_block`; see
 (cron/systemd-timer) for a fresh pool; the profile containers need a
 restart (not just a reload) to pick up a newly-generated pool, since it's
 cached per worker process on first use.
+
+`docker compose up` also starts `ja4t-mangler`, a small privileged sidecar
+(needs `NET_ADMIN`/`NET_RAW`) that reorders the TCP options on every
+outgoing SYN-ACK from `stream-router`'s own kernel stack -- this is what
+rotates JA4T, which lives one layer below anything nginx (stock or custom)
+can reach. See `docs/ARCHITECTURE.md`'s "Per-connection TCP fingerprint
+rotation" section for the mechanism and its safety model.
 
 See `docs/ARCHITECTURE.md` for how the pieces fit together and
 `docs/FINGERPRINTING.md` for what each fingerprinting technique actually

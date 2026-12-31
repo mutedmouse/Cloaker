@@ -91,6 +91,47 @@ swap in real issued certs.
    byte-length jitter — while `X-Cloaker-Body-Hash` lets test tooling verify
    critical fields were not mutated.
 
+## Per-connection TCP fingerprint rotation (`tcpfp/`, JA4T)
+
+Below TLS entirely is JA4T: window size, TCP option order, MSS, window
+scale, all decided by the kernel's TCP stack when it builds the SYN-ACK --
+before nginx's `accept()` loop even runs. No nginx build, custom or stock,
+can reach this; it needs a component operating one layer down, on the
+packets themselves.
+
+`tcpfp/ja4t_mangler.py` is an NFQUEUE-based daemon (`python-netfilterqueue`
++ `scapy`) that intercepts every outgoing SYN-ACK leaving `stream-router`'s
+own kernel stack and **reorders its TCP options** in place before
+re-injecting it. It runs as the `ja4t-mangler` service with
+`network_mode: "service:stream-router"` (so its iptables `OUTPUT` rule
+installs into the same network namespace whose packets it needs to catch)
+and `cap_add: [NET_ADMIN, NET_RAW]` (required for NFQUEUE and raw packet
+reinjection).
+
+Safety model, this matters more than the mechanism: it only ever
+**reorders** options the kernel already chose (plus NOP padding
+placement), and only touches packets with exactly the SYN+ACK flag
+combination -- every other packet on the connection passes untouched. It
+never adds, removes, or changes the *value* of an option. That
+distinction is load-bearing: TCP options are an unordered set as far as
+the protocol is concerned, so permuting them is purely cosmetic, but
+changing a value isn't safe to do from outside the kernel -- e.g. the
+window-scale *shift value* the kernel actually uses internally for this
+socket doesn't change just because we rewrite what's printed on the wire,
+so lying about it on the wire would desync the client's window
+interpretation from what our own kernel enforces. Any unexpected input
+(parse failure, no options to shuffle) falls through to "accept
+unmodified" rather than risk a malformed segment.
+
+This was proven correct *before* being wired into the stack: a full local
+TCP handshake plus bidirectional data transfer over a SYN-ACK with
+reordered options completed successfully. Once wired in, capturing real
+traffic directly against `stream-router`'s own network namespace (not
+through Docker's published-port path, which has its own userspace
+relay -- `docker-proxy` -- that terminates the connection itself and
+doesn't reflect what an external scanner would see) showed 6 distinct
+option orderings across 6 connections.
+
 ## Egress (outbound) camouflage
 
 When Cloaker proxies *outbound* calls Cloaker's `useragent.lua` runs in

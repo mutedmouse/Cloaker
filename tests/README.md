@@ -43,3 +43,35 @@ It checks that the `<title>`, `Server` header, favicon, and TLS profile all
 vary across repeated requests, while the `X-Cloaker-Body-Hash` stays
 constant — the same integrity guarantee as the unit test, verified against
 the real running stack instead of the pure function.
+
+## JA4T (TCP option order) sanity check
+
+`tests/smoke.sh` doesn't cover this -- it's below TLS, and `curl` through
+`stream-router` won't show it either, because Docker's published-port path
+(`docker-proxy`, a userspace relay) terminates your connection itself and
+reflects its *own* TCP stack, not the container's. Check it against
+`stream-router`'s real network namespace instead, from another container
+on the `cloaker` network:
+
+```bash
+docker compose up -d
+docker inspect cloaker-stream-router-1 --format '{{.NetworkSettings.Networks.cloaker_cloaker.IPAddress}}'
+# in one terminal, inside the ja4t-mangler container (shares the namespace):
+docker compose exec ja4t-mangler tcpdump -i any -nn 'tcp port 8443' -c 20
+# in another, from any other service container, open several connections
+# to the IP above -- a full TLS client isn't needed, a bare TCP connect
+# triggers the SYN-ACK:
+docker compose exec demo-backend python3 -c "
+import socket, time
+for _ in range(10):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(2)
+    try: s.connect(('<stream-router-ip>', 8443))
+    except Exception: pass
+    time.sleep(0.3); s.close()
+"
+```
+
+Each `Flags [S.]` line's `options [...]` should show a different order
+across connections. `scripts/rotate_certs.sh`'s TLS-profile split has
+nothing to do with this check -- JA4T lives entirely below TLS.

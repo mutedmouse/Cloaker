@@ -56,6 +56,29 @@ services:
     depends_on: [profile-a, profile-b, profile-c]
     networks: [cloaker]
 
+  # Per-connection JA4T rotation: rewrites the TCP option *order* on every
+  # outgoing SYN-ACK from stream-router (the only container whose TCP
+  # handshakes a client/scanner ever sees). This is not an nginx feature --
+  # the kernel's TCP stack builds and sends the SYN-ACK before nginx even
+  # accepts the connection -- so it's a small privileged NFQUEUE sidecar
+  # instead. See tcpfp/ja4t_mangler.py for the safety model (reorders
+  # options only, never changes a negotiated value).
+  #
+  # `network_mode: "service:stream-router"` is load-bearing: an iptables
+  # OUTPUT rule only applies within the network namespace it's installed
+  # in, so this container must share stream-router's namespace rather
+  # than get its own on the `cloaker` network (hence no `networks:` or
+  # `ports:` here -- both come from stream-router).
+  ja4t-mangler:
+    build: ./tcpfp
+    network_mode: "service:stream-router"
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    environment:
+      - CLOAKER_JA4T_PORT=8443
+    depends_on: [stream-router]
+
 networks:
   cloaker:
     driver: bridge
