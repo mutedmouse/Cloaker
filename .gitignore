@@ -10,3 +10,5 @@ egress/egress-gateway
 # never a real secret, just this session's ephemeral local proxy CA, and never
 # meant to be committed or reused outside the sandbox that generated it.
 docker/openresty-h2-patched/sandbox-ca-bundle.crt
+gateway/state/*
+!gateway/state/.gitkeep
