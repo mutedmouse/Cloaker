@@ -76,6 +76,37 @@ _M.titles = {
   "Home", "Welcome", "Dashboard", "Portal", "Service Status",
 }
 
+-- Bidirectional header key/value translation ("Babel" layer, see
+-- lua/cloaker/header_translate.lua): declare a header whose real name
+-- and/or value a backend behind Cloaker needs, but which should never
+-- appear in that real form to whichever side only sees the wire. Empty
+-- by default -- this changes real application behavior (what name/value
+-- reaches each side), unlike chaff, so it should only ever contain what
+-- an operator explicitly declares for their own backend, never a
+-- built-in default.
+--
+-- real_key: the name the backend (or the real originating
+--   client/platform) actually depends on.
+-- wire_keys (optional): a pool of names this header is allowed to
+--   appear as on the wire instead. Stateless and purely declarative --
+--   any member of the pool, seen on a later request, is recognized and
+--   mapped straight back to real_key, no runtime bookkeeping needed.
+-- value_map (optional, true/false): if true, this header's *value* is
+--   replaced with a random opaque token before reaching the wire, and
+--   Cloaker remembers the mapping (ngx.shared.cloaker_header_values,
+--   TTL CLOAKER_HEADER_VALUE_TTL_SECONDS) to restore the real value if
+--   that exact token comes back on a later request. Unlike key
+--   translation this can't be a fixed pool -- the real value is usually
+--   dynamic application data (a session token, a trace id) that can't
+--   be enumerated in advance.
+--
+-- Example:
+-- _M.header_translations = {
+--   { real_key = "X-Api-Key", wire_keys = { "X-Session-Opaque", "X-Nonce-Ref" } },
+--   { real_key = "X-Trace-Token", value_map = true },
+-- }
+_M.header_translations = {}
+
 -- JSON-pointer / Lua-pattern style "critical field" selectors that must
 -- never be mutated by the body randomizer, and are hashed instead so test
 -- tooling can assert integrity (see lua/cloaker/body.lua).

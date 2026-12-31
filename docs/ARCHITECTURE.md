@@ -190,6 +190,61 @@ tracked header's value reached the backend byte-identical every time
 to `demo-backend/app.py`), while its position among the other headers,
 and the chaff set surrounding it, both changed every request.
 
+## Header key/value translation (`lua/cloaker/header_translate.lua`)
+
+A different, additive problem from tracked headers and chaff above: a
+backend behind Cloaker can nominate a header whose real name and/or
+value should *never* appear in that real form on the wire at all --
+neither dropped, nor randomized into noise, but translated to something
+else entirely and translated back, round-trip, so the real application
+on both ends never has to know the wire form exists (Andrew's framing:
+"a tower of Babel" -- many surface forms, one real meaning underneath,
+with this module as the translator in the middle).
+
+Two mechanisms, because the two things being translated have
+fundamentally different shapes:
+- **Key translation** is declarative and stateless:
+  `profiles.header_translations` maps a header's real name to a small
+  pool of wire names. Any member of that pool, seen on a later request,
+  is recognized and mapped straight back -- no runtime bookkeeping
+  needed, since the pool of acceptable wire names is fixed in advance by
+  whoever configures it.
+- **Value translation** can't be declarative the same way: the real
+  value is usually dynamic, opaque application data (a session token, a
+  trace id) that can't be enumerated ahead of time. So this mints a
+  random opaque wire value *per real value seen*, remembers the mapping
+  in a shared dict (`ngx.shared.cloaker_header_values`, cross-worker for
+  the same reason `cert_pool.lua`'s usage counter needs to be -- a plain
+  Lua table is private per worker) with a TTL
+  (`CLOAKER_HEADER_VALUE_TTL_SECONDS`, default 300s), and reverses it if
+  that exact wire value shows back up later, from any header -- a wire
+  value is a random opaque token that only ever means one thing, so the
+  reverse lookup doesn't need to already know which header it arrived
+  on.
+
+Both directions this proxy actually has are wired in `proxy.lua`: the
+backend's real response headers are translated to wire form before
+reaching the real client (`translate_outbound`), and whatever the real
+client sends back -- a wire key, or a wire value minted on an earlier
+response -- is translated back to its real form before reaching the
+backend (`translate_inbound`). Nothing is enabled by default
+(`profiles.header_translations` is empty out of the box, and confirmed
+live to be a complete no-op in that state -- a header with no matching
+entry passes through completely untouched, byte for byte); it only does
+anything once an operator declares what their own backend actually
+needs translated.
+
+Verified live, full round trip, against the real stack: with a test
+config declaring `X-Api-Key` (key translation, wire names
+`X-Session-Opaque`/`X-Nonce-Ref`) and `X-Trace-Token` (value
+translation), a request carrying the wire key name reached the backend
+correctly renamed to `X-Api-Key`; a response's real `X-Trace-Token`
+value was replaced with a freshly minted random token before reaching
+the client; and echoing that exact minted token back on a later request
+restored the real value (`real-trace-abc123` in the test) before it
+reached the backend again -- confirmed via the same `/__debug/headers`
+endpoint, not assumed from the code.
+
 ## Request flow (one connection)
 
 1. TCP SYN lands on the `stream{}` listener (`stream/stream.conf`).
@@ -309,3 +364,6 @@ profile for a controlled detection test. `CLOAKER_TRACKED_HEADERS` (a
 comma-separated list) and `CLOAKER_HEADER_CHAFF_MAX` (default 6) configure
 `header_chaff.lua`'s tracked-header allowlist and chaff volume per
 deployment, since what's functionally required differs per target.
+`profiles.header_translations` (empty by default) and
+`CLOAKER_HEADER_VALUE_TTL_SECONDS` (default 300) configure
+`header_translate.lua`'s key/value translation mappings the same way.

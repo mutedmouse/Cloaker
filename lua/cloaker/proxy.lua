@@ -18,6 +18,7 @@
 local core = require("cloaker.init")
 local headers_mod = require("cloaker.headers")
 local header_chaff = require("cloaker.header_chaff")
+local header_translate = require("cloaker.header_translate")
 local body_mod = require("cloaker.body")
 local padding = require("cloaker.padding")
 local profiles = require("cloaker.profiles")
@@ -78,7 +79,7 @@ local RESPONSE_HEADERS_SKIP_SHUFFLE = {
 -- its own fixed slot order regardless.
 local function randomize_and_forward_request_headers()
   local original = ngx.req.get_headers(0, true) -- raw mode: original casing, no name normalization
-  local combined = {}
+  local real = {}
   for name, value in pairs(original) do
     if not REQUEST_HEADERS_UNTOUCHED[name:lower()] then
       -- A repeated header (e.g. multiple Cookie lines) comes back as a
@@ -88,9 +89,14 @@ local function randomize_and_forward_request_headers()
       if type(value) == "table" then
         value = table.concat(value, ", ")
       end
-      table.insert(combined, { name = name, value = value })
+      table.insert(real, { name = name, value = value })
     end
   end
+  -- The real client only ever sees the wire form of a translated header
+  -- (see header_translate.lua); whatever it sends back -- a wire key, or
+  -- a wire value we minted on an earlier response -- gets restored to
+  -- what the backend actually needs before it's forwarded.
+  local combined = header_translate.translate_inbound(real)
   for _, chaff in ipairs(header_chaff.generate_chaff()) do
     table.insert(combined, chaff)
   end
@@ -148,10 +154,20 @@ function _M.handle()
 
   ngx.status = res.status
 
+  -- The backend's real response headers only ever reach the real client
+  -- in translated (wire) form for anything declared in
+  -- profiles.header_translations -- see header_translate.lua.
+  local real_response_headers = {}
   for name, value in pairs(res.header or {}) do
     if not DROP_HEADERS[name:lower()] then
-      ngx.header[name] = value
+      if type(value) == "table" then
+        value = table.concat(value, ", ")
+      end
+      table.insert(real_response_headers, { name = name, value = value })
     end
+  end
+  for _, h in ipairs(header_translate.translate_outbound(real_response_headers)) do
+    ngx.header[h.name] = h.value
   end
 
   -- Randomize/augment response headers now -- safe here because nothing
