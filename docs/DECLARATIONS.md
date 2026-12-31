@@ -63,7 +63,7 @@ curl -H "Authorization: Bearer $CLOAKER_ADMIN_TOKEN" http://camouflage:8081/__cl
   gateway; give explicit `wire_names` if both ends must agree.
 * Under the file path, worker 0 installs the file at start, so the first
   requests during startup may see no declarations.
-* Verified live against stock OpenResty (not the h2-patched image): file
+* Verified live against stock OpenResty and the h2-patched image: file
   load via init_worker, passthrough byte-identical, masked name restored
   across workers, runtime PUT replacing policy across workers, invalid
   PUT rejected with the old policy kept, admin 401 without/with a wrong
