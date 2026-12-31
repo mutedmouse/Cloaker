@@ -51,7 +51,8 @@ end
 -- case-insensitive lookups. Mirrors header_chaff.lua's tracked_headers()
 -- exactly -- same env-driven, empty-by-default pattern.
 local function tracked_set()
-  local set = {}
+  local declarations = require("cloaker.declarations")
+  local set = declarations.meta_passthrough(declarations.current())
   local raw = os.getenv("CLOAKER_META_TRACKED") or ""
   for name in raw:gmatch("[^,]+") do
     local trimmed = name:match("^%s*(.-)%s*$")

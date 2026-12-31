@@ -10,6 +10,7 @@ local core = require("cloaker.init")
 local profiles = require("cloaker.profiles")
 local header_chaff = require("cloaker.header_chaff")
 local useragent = require("cloaker.useragent")
+local declarations = require("cloaker.declarations")
 
 local _M = {}
 
@@ -18,6 +19,9 @@ function _M.randomize_request_headers()
   -- it reaches the upstream/external service. See lua/cloaker/
   -- useragent.lua: generated from a real browser/OS family plus
   -- randomized version numbers, not picked whole from a small fixed pool.
+  -- An application that pinned user_agent (declarations.lua) needs the
+  -- client's real value to reach the backend; leave it alone.
+  if declarations.current().pins.user_agent then return end
   ngx.req.set_header("User-Agent", useragent.generate())
 end
 

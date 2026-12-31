@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"os"
 	"testing"
 	"unicode/utf8"
 )
@@ -149,5 +150,77 @@ func TestUntouchedHeadersNeverRebuilt(t *testing.T) {
 	applyOutboundHeaderPolicy(h)
 	if h.Get("Host") != "example.com" || h.Get("Content-Length") != "42" {
 		t.Fatalf("untouched headers were altered: %v", h)
+	}
+}
+
+func writeManifest(t *testing.T, body string) {
+	t.Helper()
+	path := t.TempDir() + "/decl.json"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLOAKER_DECLARATIONS_FILE", path)
+	declState.path = "" // force a re-read
+}
+
+func TestDeclaredPassthroughSurvivesChaff(t *testing.T) {
+	resetHeaderPolicyState()
+	t.Setenv("CLOAKER_EGRESS_HEADER_CHAFF_MAX", "20")
+	writeManifest(t, `{"version":1,"headers":[{"name":"X-Api-Key","mode":"passthrough"}]}`)
+	for i := 0; i < 50; i++ {
+		h := http.Header{}
+		h.Set("X-Api-Key", "SECRET")
+		applyOutboundHeaderPolicy(h)
+		if h.Get("X-Api-Key") != "SECRET" {
+			t.Fatalf("declared passthrough header changed: %q", h.Get("X-Api-Key"))
+		}
+	}
+}
+
+func TestDeclaredMaskRoundTripsNameKeepsValue(t *testing.T) {
+	resetHeaderPolicyState()
+	t.Setenv("CLOAKER_EGRESS_HEADER_CHAFF_MAX", "0")
+	writeManifest(t, `{"version":1,"headers":[{"name":"Tomato","mode":"mask","wire_names":["X-Alpha","X-Beta"]}]}`)
+	h := http.Header{}
+	h.Set("Tomato", "k-123")
+	applyOutboundHeaderPolicy(h)
+	if h.Get("Tomato") != "" {
+		t.Fatal("real name leaked onto the wire")
+	}
+	got := h.Get("X-Alpha") + h.Get("X-Beta")
+	if got != "k-123" {
+		t.Fatalf("value not intact under wire name: %q", got)
+	}
+	applyInboundHeaderPolicy(h)
+	if h.Get("Tomato") != "k-123" {
+		t.Fatalf("not restored to real name: %v", h)
+	}
+}
+
+func TestInvalidManifestRejectedKeepsPrevious(t *testing.T) {
+	resetHeaderPolicyState()
+	writeManifest(t, `{"version":1,"headers":[{"name":"X-Api-Key","mode":"passthrough"}]}`)
+	if !currentDeclarations().passthrough["x-api-key"] {
+		t.Fatal("valid manifest not loaded")
+	}
+	for _, bad := range []string{
+		`{"version":2}`,
+		`{"version":1,"headers":[{"name":"Host","mode":"mask"}]}`,
+		`{"version":1,"headers":[{"name":"A","mode":"mask","wire_names":["B"]},{"name":"B","mode":"passthrough"}]}`,
+		`{"version":1,"headers":[{"name":"A","mode":"mask","wire_names":["W"]},{"name":"C","mode":"mask","wire_names":["W"]}]}`,
+		`{"version":1,"headers":[{"name":"bad name","mode":"passthrough"}]}`,
+		`{"version":1,"pins":["favicon"]}`,
+		`not json`,
+	} {
+		if _, err := parseManifest([]byte(bad)); err == nil {
+			t.Errorf("manifest should be rejected: %s", bad)
+		}
+	}
+}
+
+func TestDeclaredMaskAutoWirePool(t *testing.T) {
+	p, err := parseManifest([]byte(`{"version":1,"headers":[{"name":"Tomato","mode":"mask"}]}`))
+	if err != nil || len(p.translations[0].wireKeys) != 8 {
+		t.Fatalf("auto pool not generated: %v %+v", err, p)
 	}
 }

@@ -41,6 +41,7 @@
 
 local core = require("cloaker.init")
 local profiles = require("cloaker.profiles")
+local declarations = require("cloaker.declarations")
 
 local _M = {}
 
@@ -50,18 +51,27 @@ local MAX_CHAFF = tonumber(os.getenv("CLOAKER_HEADER_CHAFF_MAX")) or 6
 -- be dropped/mutated/used as chaff. Stored lowercased for case-
 -- insensitive lookups (HTTP header names are case-insensitive on the
 -- wire).
-local tracked_set
+local env_tracked
 local function tracked_headers()
-  if tracked_set then return tracked_set end
-  tracked_set = {}
-  local raw = os.getenv("CLOAKER_TRACKED_HEADERS") or ""
-  for name in raw:gmatch("[^,]+") do
-    local trimmed = name:match("^%s*(.-)%s*$")
-    if trimmed ~= "" then
-      tracked_set[trimmed:lower()] = true
+  if not env_tracked then
+    env_tracked = {}
+    local raw = os.getenv("CLOAKER_TRACKED_HEADERS") or ""
+    for name in raw:gmatch("[^,]+") do
+      local trimmed = name:match("^%s*(.-)%s*$")
+      if trimmed ~= "" then
+        env_tracked[trimmed:lower()] = true
+      end
     end
   end
-  return tracked_set
+  -- Merge in what the application itself declared (declarations.lua):
+  -- passthrough headers, plus "server" if the application pinned it.
+  -- Rebuilt per call because declarations can change at runtime.
+  local decl = declarations.current()
+  local set = {}
+  for k in pairs(env_tracked) do set[k] = true end
+  for k in pairs(declarations.passthrough_headers(decl)) do set[k] = true end
+  if decl.pins.server then set["server"] = true end
+  return set
 end
 _M.tracked_headers = tracked_headers
 
@@ -72,6 +82,11 @@ _M.tracked_headers = tracked_headers
 function _M.generate_chaff()
   core.ensure_seeded()
   local tracked = tracked_headers()
+  -- Chaff must also never reuse a declared-masked header's real name or
+  -- any of its wire names, or the inbound restore could rewrite chaff.
+  for k in pairs(declarations.reserved_headers(declarations.current())) do
+    tracked[k] = true
+  end
   local count = math.random(0, MAX_CHAFF)
   local chosen = {}
   local used = {}

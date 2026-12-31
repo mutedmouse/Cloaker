@@ -25,6 +25,11 @@ services:
       # lua/cloaker/header_chaff.lua. Uncomment and edit for your own
       # backend's real required headers:
       # - CLOAKER_TRACKED_HEADERS=X-Api-Key
+      # Application-declared policy (docs/DECLARATIONS.md). Both are
+      # internal-only: the file is mounted from the operator's side, and
+      # the admin API listens on 8081, which is never published.
+      # - CLOAKER_DECLARATIONS_FILE=/etc/cloaker/declarations.json
+      # - CLOAKER_ADMIN_TOKEN=change-me
       # Body chaff flooding defaults (0-20 blocks, up to 512 bytes each)
       # are active out of the box -- see lua/cloaker/body.lua. Uncomment
       # to tune the volume for a specific deployment/test:

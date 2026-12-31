@@ -115,6 +115,15 @@ func trackedHeaders() map[string]bool {
 			set[strings.ToLower(name)] = true
 		}
 	}
+	// Merge the application's own declarations (declarations.go).
+	decl := currentDeclarations()
+	for name := range decl.passthrough {
+		set[name] = true
+	}
+	// Chaff must never reuse a declared header's name or any wire name.
+	for name := range decl.reserved {
+		set[name] = true
+	}
 	return set
 }
 
@@ -224,8 +233,13 @@ func buildTranslationMaps() (keyMap map[string]headerTranslation, reverseKeyMap 
 	keyMap = map[string]headerTranslation{}
 	reverseKeyMap = map[string]string{}
 	valueKeys = map[string]bool{}
-	for _, entry := range egressHeaderTranslations {
+	entries := append([]headerTranslation{}, egressHeaderTranslations...)
+	entries = append(entries, currentDeclarations().translations...)
+	for _, entry := range entries {
 		rk := strings.ToLower(entry.realKey)
+		if _, dup := keyMap[rk]; dup {
+			continue // operator-set entry wins a conflict
+		}
 		if len(entry.wireKeys) > 0 {
 			keyMap[rk] = entry
 			for _, wk := range entry.wireKeys {
