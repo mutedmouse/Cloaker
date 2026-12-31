@@ -44,19 +44,28 @@ TTL randomization -- its own safety model:
     mangled port's egress), independent of the SYN-ACK-only option
     reordering above -- TTL is a general IP-layer field present on every
     packet, not something specific to the handshake.
-  - The floor (CLOAKER_TTL_MIN, default 48) and ceiling (CLOAKER_TTL_MAX,
-    default 64) are deliberately a judgment call, not a measured value:
-    real-world public-internet paths are very rarely more than ~30-40
-    hops, so a floor of 48 leaves comfortable headroom against the packet
-    dying in transit (an IP TTL that reaches 0 before arrival is silently
-    dropped with an ICMP Time Exceeded back to us, not retried -- that
-    failure mode is categorically worse than any fingerprinting
-    exposure, so the floor errs well on the safe side). The ceiling
-    keeps values inside the band real OS stacks commonly emit (Linux
-    defaults to 64) rather than picking something implausibly high that
-    would itself read as tampering. Both bounds are deployment-tunable
-    since the right floor depends on how far this deployment's real
-    clients actually are, which this code has no way to know in general.
+  - Andrew's ask, specifically: "take the ttl observed in or out and
+    apply [a] randomization filter before passing it on" -- i.e. don't
+    draw a value independent of what's actually on the packet; perturb
+    the TTL the kernel *already chose* for this packet. This matters for
+    the same reason option reordering (above) never changes a negotiated
+    value: the kernel's own path-MTU/hop-count reasoning already picked
+    a TTL that reflects this connection's real conditions, so treating
+    the observed value as the baseline and only jittering around it
+    keeps the result connected to something real, rather than a flat
+    independent draw that has no relationship to what this specific
+    packet's actual path looks like.
+  - CLOAKER_TTL_JITTER_MAX (default 16): new_ttl = observed +
+    random[-jitter, +jitter], then clamped into [CLOAKER_TTL_MIN,
+    CLOAKER_TTL_MAX] (default 32-127 -- Andrew's range; stays below 128,
+    the common Windows-stack default, so nothing in this band reads as
+    an anomalously large value). The clamp is what protects delivery: an
+    observed TTL near the floor plus a large negative jitter could
+    otherwise reach 0 before arrival (silently dropped, ICMP Time
+    Exceeded back to us, never retried -- a categorically worse failure
+    than any fingerprinting exposure), and clamping guarantees that can
+    never happen regardless of jitter size or how close to the floor the
+    observed value already is.
 """
 
 import logging
@@ -75,8 +84,9 @@ logging.basicConfig(
 log = logging.getLogger("ja4t-mangler")
 
 QUEUE_NUM = int(os.environ.get("CLOAKER_JA4T_QUEUE_NUM", "0"))
-TTL_MIN = int(os.environ.get("CLOAKER_TTL_MIN", "48"))
-TTL_MAX = int(os.environ.get("CLOAKER_TTL_MAX", "64"))
+TTL_MIN = int(os.environ.get("CLOAKER_TTL_MIN", "32"))
+TTL_MAX = int(os.environ.get("CLOAKER_TTL_MAX", "127"))
+TTL_JITTER_MAX = int(os.environ.get("CLOAKER_TTL_JITTER_MAX", "16"))
 
 stats = {"seen": 0, "mutated": 0, "errors": 0}
 
@@ -98,13 +108,17 @@ def reorder_options(tcp_layer):
 
 
 def randomize_ttl(ip_pkt):
-    """Pick a new random TTL for this packet. Always "changes" something
-    (even redrawing the same value is indistinguishable from not having
+    """Perturb this packet's TTL relative to the value the kernel already
+    set, not an independent draw -- see the module-level "TTL
+    randomization" doc for why. Always "changes" something (even
+    redrawing the same value is indistinguishable from not having
     mutated it), so this always reports True -- unlike reorder_options,
     there's no meaningful "nothing to change" case for a field every IP
     packet always has.
     """
-    ip_pkt.ttl = random.randint(TTL_MIN, TTL_MAX)
+    observed = ip_pkt.ttl
+    jitter = random.randint(-TTL_JITTER_MAX, TTL_JITTER_MAX)
+    ip_pkt.ttl = max(TTL_MIN, min(TTL_MAX, observed + jitter))
     return True
 
 

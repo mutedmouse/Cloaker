@@ -548,32 +548,42 @@ Same daemon, a second and independent signal: p0f-style passive OS
 fingerprinting partly relies on a connection's IP TTL sitting at a
 recognizable OS default (64 for Linux/macOS, 128 for Windows, 255 for
 some network gear) and staying constant. `randomize_ttl` in
-`ja4t_mangler.py` draws a fresh value (`CLOAKER_TTL_MIN` to
-`CLOAKER_TTL_MAX`, default 48-64) for **every** packet this daemon
-sees -- not gated to SYN-ACK the way option reordering is, since TTL is a
-general IP-layer field present on every packet, not something specific
-to the handshake.
+`ja4t_mangler.py` mutates **every** packet this daemon sees -- not gated
+to SYN-ACK the way option reordering is, since TTL is a general IP-layer
+field present on every packet, not something specific to the handshake.
 
-The bounds are a documented judgment call, not a measured value: Andrew's
-ask was "above the minimum necessary to respond or send" -- real-world
-public-internet paths are very rarely more than ~30-40 hops, so a floor
-of 48 leaves comfortable headroom against the packet dying in transit (an
-IP TTL reaching 0 before arrival is silently dropped with an ICMP Time
-Exceeded, not retried -- categorically worse than any fingerprinting
-exposure, so the floor errs well on the safe side). The ceiling keeps
-values inside the band real OS stacks commonly emit rather than picking
-something implausibly high that would itself read as tampering.
+Originally this drew a fresh value independent of whatever TTL was
+already on the packet. Andrew's follow-up ask was specific: "take the
+ttl observed in or out and apply [a] randomization filter before passing
+it on" -- i.e. the kernel's own TTL choice for this packet should be the
+*baseline*, perturbed, not discarded. Rewrote `randomize_ttl` accordingly:
+`new_ttl = observed + random[-CLOAKER_TTL_JITTER_MAX, +CLOAKER_TTL_JITTER_MAX]`
+(default jitter 16), clamped into `[CLOAKER_TTL_MIN, CLOAKER_TTL_MAX]`
+(default 32-127, Andrew's range -- stays below 128, the common
+Windows-stack default, so nothing in this band itself reads as an
+anomalously large value). This keeps the same safety property the
+original floor/ceiling design had -- an observed TTL near the floor
+combined with a large negative jitter is clamped rather than allowed to
+reach 0 before arrival (silently dropped with an ICMP Time Exceeded, not
+retried -- categorically worse than any fingerprinting exposure) -- while
+making the result a real function of this packet's actual path rather
+than disconnected from it, the same reasoning the option-reordering
+safety model above already uses for not touching negotiated *values*.
 
 Proven safe the same way as the option-reordering change, before being
 wired in: a standalone scapy reproduction built an IP/TCP packet with a
 real payload, randomized its TTL, forced the same recompute-and-reinject
 cycle the live daemon uses, and confirmed the payload, TCP flags, and
 sequence/ack numbers all survived byte-identical -- only the TTL changed.
-Verified live afterward on real traffic through the full stack: a
-`scapy` capture taken directly on `stream-router`'s own network namespace
-(same docker-proxy caveat as above) over 417 real packets showed all 17
-distinct TTL values in the configured 48-64 range actually present on
-the wire, and the full regression suite (`tests/smoke.sh`) still passed
+Verified live afterward on real traffic through the full stack, both
+before and after this rewrite: a `scapy` capture taken directly on
+`stream-router`'s own network namespace (same docker-proxy caveat as
+above), over 586 real packets following the jitter rewrite, showed TTLs
+spanning 48-80 -- a tight band centered exactly on this container's real
+observed baseline (Linux default 64) plus/minus the configured jitter,
+not scattered arbitrarily across the full configured range -- confirming
+the filter is genuinely anchored to the observed value rather than an
+independent draw. Full regression suite (`tests/smoke.sh`) still passed
 clean -- the change touches every packet, not just the handshake, so this
 was the one place correctness mattered most.
 

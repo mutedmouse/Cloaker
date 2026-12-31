@@ -136,12 +136,15 @@ services:
       - NET_RAW
     environment:
       - CLOAKER_JA4T_PORT=8443
-      # IP TTL randomization defaults (48-64, a safe-delivery floor plus a
-      # plausible-OS ceiling) are active out of the box -- see
-      # tcpfp/ja4t_mangler.py. Uncomment to tune for a specific
-      # deployment/test:
-      # - CLOAKER_TTL_MIN=48
-      # - CLOAKER_TTL_MAX=64
+      # IP TTL randomization defaults (32-127, a safe-delivery floor plus
+      # a plausible-OS ceiling) are active out of the box -- see
+      # tcpfp/ja4t_mangler.py. The new TTL is the packet's own observed
+      # TTL plus/minus CLOAKER_TTL_JITTER_MAX (default 16), clamped into
+      # this range -- not an independent draw. Uncomment to tune for a
+      # specific deployment/test:
+      # - CLOAKER_TTL_MIN=32
+      # - CLOAKER_TTL_MAX=127
+      # - CLOAKER_TTL_JITTER_MAX=16
     depends_on: [stream-router]
 
   # Outbound/egress JA4 rotation: a CONNECT-terminating forward proxy that
