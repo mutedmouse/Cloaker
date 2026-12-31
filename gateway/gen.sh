@@ -6,11 +6,11 @@
 #   map.conf (stream) / http.conf (top-level) consumed by stream/stream.conf
 # Anything that reaches the tunnel hop without the secret path gets the
 # decoy (a reverse proxy to DECOY), never a rejection or a cert request.
-# Usage: gateway/gen.sh <out-dir> <bridge host:port> <decoy http url>
+# Usage: gateway/gen.sh <out-dir> <bridge host:port> <decoy http url> [designated-hostname]
 set -eu
 OUT=${1:?out dir}; BRIDGE=${2:?bridge host:port}; DECOY=${3:?decoy url, e.g. http://camouflage:8080}
 mkdir -p "$OUT"; cd "$OUT"
-TOKEN=$(openssl rand -hex 8).$(openssl rand -hex 3).net
+TOKEN=${4:-$(openssl rand -hex 8).$(openssl rand -hex 3).net}   # a designated hostname, or random
 SECRET=/$(openssl rand -hex 12)
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 825 \
   -subj "/CN=$TOKEN" -keyout server.key -out server.pem 2>/dev/null

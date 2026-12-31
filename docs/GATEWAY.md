@@ -3,6 +3,16 @@
 Goal: the public port shows the same thing for any protocol -- the existing
 HTTPS fronts -- until a client proves itself. Operator-owned services only.
 
+## Landing vs designated hostnames
+The default landing (every connection whose SNI is not a designated
+hostname, including no SNI/IP-direct) is untouched: the randomized decoy
+fronts. Real services live on designated hostnames only; `gen.sh` takes an
+optional hostname (e.g. `ops.example.com`) in place of the random token, and
+the tunnel hop's own fallback is also the decoy. A public, DNS/CT-visible
+hostname is discoverable by name, so a random hostname is safer unless the
+subdomain is meant to be known. Adding more hostnames/protocols means more
+`map.conf` lines; only the SSH bridge exists today.
+
 ## How it works
 1. `gateway/gen.sh gateway/state <bridge host:port> <decoy http url>` creates a
    random SNI token, a random secret request path, a random-CN tunnel cert,
