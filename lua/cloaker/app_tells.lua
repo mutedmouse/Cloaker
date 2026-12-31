@@ -1,9 +1,8 @@
 -- Cloaker: scrub the tells a *specific application / framework* leaves
 -- behind, which none of the generic randomization touches (found auditing
--- a real app, Redmine, through the stack: with every generic layer on, a
--- probe could still name Rails/Redmine from unchanged framework headers, the
--- app's own session-cookie name, its byte-identical favicon and its static
--- assets).
+-- a real app through the stack: with every generic layer on, a probe could
+-- still name the app's framework from unchanged framework headers, its own
+-- session-cookie name, its byte-identical favicon and its static assets).
 --
 -- Everything here is deliberately *non-functional* surface only. What it
 -- must never do is change something the app or the browser relies on:
@@ -12,7 +11,7 @@
 --     headers (X-Frame-Options, Referrer-Policy, CSP, nosniff, ...) are
 --     never in the list.
 --   * cookie alias: a *fixed* real<->wire name pair chosen by the operator
---     (CLOAKER_COOKIE_ALIASES="_redmine_session=sid,other=x"), applied to
+--     (CLOAKER_COOKIE_ALIASES="app_session=sid,other=x"), applied to
 --     Set-Cookie going out and to Cookie coming back, so the app still
 --     sees its own name. Fixed (not rotated) because a rotating name would
 --     leave the browser holding duplicates and the app reading a stale one.
@@ -30,7 +29,7 @@ local SCRUB = {
   "x-permitted-cross-domain-policies", "x-powered-by", "x-aspnet-version",
   "x-aspnetmvc-version", "x-generator", "x-pingback", "x-rack-cache",
   "x-turbo-charged-by", "x-drupal-cache", "x-drupal-dynamic-cache",
-  "x-redmine-api-key-info", "x-envoy-upstream-service-time",
+  "x-envoy-upstream-service-time",
 }
 local scrub_set
 local function scrub()
