@@ -10,9 +10,24 @@
 
 Findings merge across runs (`--merge`). Each run writes to `--out` (default `cloaker-profile-out/`):
 
+- `review.json`: every candidate field this run noticed (header/cookie/meta), each with a proposed
+  disposition and a `confirm` slot (`null` by default). **Nothing here is applied automatically** --
+  the heuristics are regex/traffic-based, not a real parser, so they find candidates, not policy.
+  Edit `confirm` to `true` (pass through untouched) or `false` (leave it flagged for Cloaker's own
+  camouflage/scrub -- the safe default) per field, then run:
+  ```
+  tools/cloaker_profile.py --out OUT apply
+  ```
+  to regenerate `declarations.json`/`cloaker.env` from only what was actually confirmed. Before the
+  first `apply`, `declarations.json` is built straight from the raw heuristic instead, so there is
+  still something to start from -- `report.md` says plainly that it is unreviewed.
 - `declarations.json`: feed to the declaration layer (docs/DECLARATIONS.md): headers/meta that must pass untouched.
-- `cloaker.env`: `CLOAKER_COOKIE_ALIASES` (fresh random aliases) and `CLOAKER_KEEP_HEADERS`.
-- `report.md`: every finding with which mode saw it, plus the tells Cloaker cannot yet remove.
+- `cloaker.env`: `CLOAKER_COOKIE_ALIASES` (fresh random aliases), `CLOAKER_KEEP_HEADERS`, and a
+  `CLOAKER_MAX_BODY` suggestion from any upload limit the app itself declares (`client_max_body_size`,
+  `MAX_CONTENT_LENGTH`, `upload_max_filesize`, ...) or that `capture` observed (a request the app
+  accepted, or the smallest one it rejected -- a bound, not the exact limit).
+- `report.md`: every finding with which mode saw it, the tells Cloaker cannot yet remove (now
+  limited to the Rails ETag/cookie-value *shape*; the asset *path* digest is aliased automatically).
 
 ```
 tools/cloaker_profile.py probe  https://app.internal

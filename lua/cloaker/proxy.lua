@@ -24,6 +24,7 @@ local padding = require("cloaker.padding")
 local profiles = require("cloaker.profiles")
 local app_tells = require("cloaker.app_tells")
 local favicon_mod = require("cloaker.favicon")
+local asset_alias = require("cloaker.asset_alias")
 
 local _M = {}
 
@@ -93,6 +94,8 @@ local function randomize_and_forward_request_headers()
       end
       if name:lower() == "cookie" then
         value = app_tells.restore_request_cookies(value)
+      elseif name:lower() == "if-none-match" or name:lower() == "if-match" then
+        value = app_tells.restore_etag_request(value)
       end
       table.insert(real, { name = name, value = value })
     end
@@ -125,9 +128,32 @@ local METHOD_CONST = {
   OPTIONS = ngx.HTTP_OPTIONS, PATCH = ngx.HTTP_PATCH,
 }
 
+-- Upload "valve": CLOAKER_MAX_BODY ("5m", "100m", "2g", bytes; "0" or
+-- "unlimited" = only nginx's hard 2g ceiling). Default 100m, deliberately
+-- above common app defaults (Redmine 5m, Jira 10m, WordPress 64m) so the
+-- proxy never rejects what the app itself would accept; set it to what the
+-- app enforces (docs/PROFILER.md suggests a value) to mimic it, or higher.
+local function parse_size(v)
+  if not v or v == "" then return 100 * 1024 * 1024 end
+  v = v:lower()
+  if v == "0" or v == "unlimited" then return nil end
+  local n, unit = v:match("^(%d+)%s*([kmg]?)b?$")
+  if not n then return 100 * 1024 * 1024 end
+  local mult = ({ [""] = 1, k = 1024, m = 1024 * 1024, g = 1024 * 1024 * 1024 })[unit]
+  return tonumber(n) * mult
+end
+local MAX_BODY = parse_size(os.getenv("CLOAKER_MAX_BODY"))
+
 function _M.handle()
   core.ensure_seeded()
   padding.plan_for_request()
+
+  if MAX_BODY then
+    local cl = tonumber(ngx.var.http_content_length)
+    if cl and cl > MAX_BODY then
+      return ngx.exit(413) -- error_page renders the camouflaged 413
+    end
+  end
 
   -- Egress UA rotation on the *subrequest's* outbound headers: set it on
   -- the main request before capturing, since ngx.location.capture
@@ -142,14 +168,31 @@ function _M.handle()
 
   -- Preserve the client's original path + query string: the capture
   -- target location (/__cloaker_upstream/) strips the prefix back off
-  -- before proxying, so the backend sees the real path unmodified.
-  local capture_uri = "/__cloaker_upstream" .. ngx.var.request_uri
+  -- before proxying, so the backend sees the real path unmodified --
+  -- unless the request is for a previously aliased asset path (see
+  -- asset_alias.lua), in which case the *real* path is substituted here
+  -- so the backend never even sees the wire alias.
+  local real_path = asset_alias.resolve(ngx.var.uri)
+  local upstream_uri = real_path and (real_path .. (ngx.var.is_args == "?" and "?" .. ngx.var.args or "")) or ngx.var.request_uri
+  local capture_uri = "/__cloaker_upstream" .. upstream_uri
   local method = METHOD_CONST[ngx.req.get_method()] or ngx.HTTP_GET
 
   local body
   if method ~= ngx.HTTP_GET and method ~= ngx.HTTP_HEAD then
     ngx.req.read_body()
     body = ngx.req.get_body_data()
+    if MAX_BODY then
+      -- chunked uploads carry no Content-Length: enforce on the real size
+      local size = body and #body
+      if not size then
+        local f = ngx.req.get_body_file()
+        if f then
+          local fh = io.open(f, "rb")
+          if fh then size = fh:seek("end"); fh:close() end
+        end
+      end
+      if size and size > MAX_BODY then return ngx.exit(413) end
+    end
   end
 
   local res = ngx.location.capture(capture_uri, {
@@ -178,6 +221,9 @@ function _M.handle()
       if type(value) == "table" then
         value = table.concat(value, ", ")
       end
+      if lname == "etag" then
+        value = app_tells.mask_etag(value)
+      end
       table.insert(real_response_headers, { name = name, value = value })
     end
   end
@@ -198,6 +244,8 @@ function _M.handle()
   if res.status == 200 and method ~= ngx.HTTP_HEAD and #resp_body > 0 then
     if app_tells.is_icon(content_type) then
       resp_body = favicon_mod.build_ico()
+    elseif content_type and content_type:find("text/html", 1, true) then
+      resp_body = asset_alias.rewrite_body(resp_body)
     else
       resp_body = app_tells.chaff_static(resp_body, content_type)
     end

@@ -87,6 +87,52 @@ function _M.alias_set_cookie(value)
   return value
 end
 
+-- ---------- ETag masking ----------
+-- The app's own ETag (often a stable hash of real content -- e.g. Rails'
+-- weak validator) is otherwise a fixed, fingerprintable value across
+-- identical requests. Masked the same way header_translate.lua masks a
+-- declared header's value: a random per-real-value wire token, remembered
+-- in a shared dict, reversed if the client echoes it back in
+-- If-None-Match/If-Match -- so conditional GET (304) keeps working.
+local ETAG_TTL = tonumber(os.getenv("CLOAKER_HEADER_VALUE_TTL_SECONDS")) or 300
+local etag_dict = ngx.shared.cloaker_etag_values
+
+-- A real ETag is DQUOTE *etagc DQUOTE, optionally weak-prefixed (RFC 7232
+-- section 2.3): keep that exact shape so the token is itself
+-- indistinguishable from a real one and no cache/client rejects it as
+-- malformed.
+function _M.mask_etag(value)
+  if not etag_dict or type(value) ~= "string" then return value end
+  -- Lua patterns can't quantify a capture group ((W/)? is not valid the
+  -- way it would be in a real regex -- ? only binds a single character
+  -- class), so the optional weak-validator prefix is peeled off by hand.
+  local weak, rest = "", value
+  if value:sub(1, 2) == "W/" then weak, rest = "W/", value:sub(3) end
+  local quoted = rest:match('^"(.-)"$')
+  if not quoted then return value end -- not well-formed; leave untouched
+  local token = core.random_string(math.random(16, 32))
+  local wire = (weak or "") .. '"' .. token .. '"'
+  local ok, err = etag_dict:set(wire, value, ETAG_TTL)
+  if not ok then
+    ngx.log(ngx.ERR, "cloaker.app_tells: failed to store etag mapping: ", err)
+    return value
+  end
+  return wire
+end
+
+-- Request side: a single If-None-Match/If-Match value, which may be a
+-- comma-separated list of quoted tags or "*".
+function _M.restore_etag_request(value)
+  if not etag_dict or type(value) ~= "string" or value == "*" then return value end
+  local parts = {}
+  for piece in value:gmatch("[^,]+") do
+    local trimmed = piece:match("^%s*(.-)%s*$")
+    local real = etag_dict:get(trimmed)
+    table.insert(parts, real or piece)
+  end
+  return table.concat(parts, ", ")
+end
+
 -- ---------- body-level ----------
 function _M.is_icon(content_type)
   return content_type and (content_type:find("image/x-icon", 1, true)

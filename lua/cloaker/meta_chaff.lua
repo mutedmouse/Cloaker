@@ -50,9 +50,29 @@ end
 -- their content replaced or be dropped. Stored lowercased for
 -- case-insensitive lookups. Mirrors header_chaff.lua's tracked_headers()
 -- exactly -- same env-driven, empty-by-default pattern.
+local FUNCTIONAL_META = {
+  "viewport", "charset", "csrf-token", "csrf-param", "xsrf-token", "referrer",
+  "robots", "refresh", "color-scheme", "theme-color", "format-detection",
+  "apple-mobile-web-app-capable", "mobile-web-app-capable",
+  "google-site-verification", "msvalidate.01", "content-type", "x-ua-compatible",
+}
 local function tracked_set()
   local declarations = require("cloaker.declarations")
   local set = declarations.meta_passthrough(declarations.current())
+  -- Safe by default: meta tags the browser or the app's own JS acts on are
+  -- never rewritten, whether or not anyone declared them. Found auditing a
+  -- real app: with an empty default list the stock config scrambled
+  -- csrf-token/csrf-param (Rails XHR + form submits -> HTTP 422) and
+  -- viewport (mobile layout). CLOAKER_META_SCRAMBLE_ALL=1 restores the old
+  -- "nothing is exempt unless declared" behaviour for deployments that know
+  -- they have no such tags.
+  if not os.getenv("CLOAKER_META_SCRAMBLE_ALL") then
+    for _, n in ipairs(FUNCTIONAL_META) do set[n] = true end
+    setmetatable(set, { __index = function(_, k)
+      return type(k) == "string" and (k:match("^_?csrf") or k:match("^_?xsrf")
+        or k:match("^atl%-") or k:match("^ajs%-")) and true or nil
+    end })
+  end
   local raw = os.getenv("CLOAKER_META_TRACKED") or ""
   for name in raw:gmatch("[^,]+") do
     local trimmed = name:match("^%s*(.-)%s*$")

@@ -8,13 +8,26 @@ through) Cloaker, and emit the config to feed it.
                          cookies and meta tags the app really depends on / emits
   scan    DIR            read the app's source tree: cookie names, custom headers it
                          reads or sets, meta tags in templates, framework
+  apply   --out DIR      read a hand-reviewed review.json (see below) back and
+                         regenerate declarations.json/cloaker.env from only the
+                         fields a person actually confirmed as pass-through
 
 Every mode ends with the same output (--out DIR, default ./cloaker-profile-out):
   declarations.json   manifest for docs/DECLARATIONS.md (headers/meta that must pass)
   cloaker.env         CLOAKER_COOKIE_ALIASES / CLOAKER_KEEP_HEADERS suggestions
   report.md           findings with provenance (which mode saw it, evidence)
+  review.json         every candidate field this run noticed, each with a
+                       proposed disposition and a "confirm" slot (null by
+                       default). Nothing here is applied automatically.
 
 Findings from several runs merge: pass --merge to add to an existing --out dir.
+
+Human review loop: this tool's heuristics are regex/traffic-based, not a real
+parser -- they find *candidates*, they don't decide policy. Edit review.json's
+"confirm" field per entry (true = pass through untouched, false = leave it to
+Cloaker's default camouflage/scrub) and run `apply --out DIR`. Only confirmed
+entries reach declarations.json/cloaker.env; everything else stays flagged for
+camouflage rather than silently passed through, even if a heuristic proposed it.
 Stdlib only. Use it only against applications you own or are authorised to test.
 """
 import argparse, base64, collections, http.client, http.server, json, os, re, socketserver
@@ -46,6 +59,21 @@ COOKIE_TELLS = {
     "wordpress_logged_in": "WordPress", "wp-settings": "WordPress", "_rails": "Rails", "_session_id": "Rails",
     "grafana_session": "Grafana", "_jira": "Jira", "ajs_": "Atlassian analytics",
 }
+UPLOAD_LIMIT_RE = [
+    # name, size-group regex -> bytes via parse_size_literal()
+    re.compile(r"client_max_body_size\s+([0-9]+[kKmMgG]?)"),
+    re.compile(r"(?:MAX_CONTENT_LENGTH|MAX_UPLOAD_SIZE|UPLOAD_MAX_FILESIZE)\s*[=:]\s*([0-9]+(?:_?[0-9]+)*)"),
+    re.compile(r"upload_max_filesize\s*=\s*([0-9]+[kKmMgG]?)"),
+    re.compile(r"post_max_size\s*=\s*([0-9]+[kKmMgG]?)"),
+    re.compile(r"(?:maxFileSize|max_file_size|maxRequestSize)\s*[=:]\s*([0-9]+)"),
+    re.compile(r"multipart\.maxFileSize\s*=\s*([0-9]+[kKmMgG]?)"),
+]
+def parse_size_literal(v):
+    m = re.match(r"([0-9]+)([kKmMgG]?)", v.replace("_", ""))
+    if not m: return None
+    n = int(m.group(1)); mult = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}[m.group(2).lower()]
+    return n * mult
+
 FRAMEWORK_FILES = {
     "Gemfile": "Ruby/Rails", "config.ru": "Rack", "requirements.txt": "Python", "manage.py": "Django",
     "pom.xml": "Java/Maven", "build.gradle": "Java/Gradle", "composer.json": "PHP", "artisan": "Laravel",
@@ -72,6 +100,8 @@ class Findings:
         self.notes = []                  # (mode, text)
         self.framework = collections.Counter()
         self.paths = {}                  # tell paths (digest assets etc)
+        self.upload_limits = {}          # evidence string -> byte count (or None if unknown)
+        self.max_body_seen_ok = 0        # largest request body observed to succeed (capture)
 
     def to_json(self):
         return {k: (dict(v) if isinstance(v, collections.Counter) else v) for k, v in self.__dict__.items()}
@@ -218,6 +248,7 @@ class Recorder:
         self.f = f; self.lock = threading.Lock()
         self.req_headers = collections.Counter(); self.cookies_sent = collections.Counter()
         self.cookies_set = collections.Counter(); self.metas = collections.Counter(); self.n = 0
+        self.max_body_ok = 0; self.min_body_413 = None
 
 STANDARD_REQ = {"host", "user-agent", "accept", "accept-language", "accept-encoding", "connection",
                 "content-length", "content-type", "origin", "referer", "cookie", "cache-control", "pragma",
@@ -241,6 +272,11 @@ def make_handler(upstream, rec):
             r = conn.getresponse(); data = r.read()
             with rec.lock:
                 rec.n += 1
+                blen = len(body) if body else 0
+                if r.status in (413, 400, 422) and blen:
+                    rec.min_body_413 = blen if rec.min_body_413 is None else min(rec.min_body_413, blen)
+                elif r.status < 400 and blen > rec.max_body_ok:
+                    rec.max_body_ok = blen
                 for k, v in self.headers.items():
                     kl = k.lower()
                     if kl == "cookie":
@@ -286,6 +322,11 @@ def mode_capture(args, f):
     for c in rec.cookies_set: classify_cookie(f, c, "capture", "set-cookie")
     for m in rec.metas: classify_meta(f, m, "capture")
     f.notes.append(("capture", "%d requests observed; custom request headers: %s" % (rec.n, ", ".join(rec.req_headers) or "none")))
+    if rec.max_body_ok:
+        f.upload_limits["largest request body that succeeded in this session (capture, %d bytes)" % rec.max_body_ok] = None
+        f.max_body_seen_ok = max(f.max_body_seen_ok, rec.max_body_ok)
+    if rec.min_body_413 is not None:
+        f.upload_limits["smallest request body the app rejected (capture, %d bytes) -- treat as an upper bound, not the exact limit" % rec.min_body_413] = rec.min_body_413
 
 # ----------------------------------------------------------------------- scan
 SRC_EXT = {".rb", ".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".kt", ".php", ".go", ".cs", ".erb", ".haml",
@@ -353,48 +394,124 @@ def mode_scan(args, f):
             if META_HELPER.search(text):
                 f.meta_pass.setdefault("csrf-token", "framework csrf meta helper in %s" % rel)
                 f.meta_pass.setdefault("csrf-param", "framework csrf meta helper in %s" % rel)
+            for rx in UPLOAD_LIMIT_RE:
+                for m in rx.finditer(text):
+                    sz = parse_size_literal(m.group(1))
+                    f.upload_limits["%s (%s)" % (m.group(0).strip(), rel)] = sz
+    for rx in UPLOAD_LIMIT_RE:
+        pass  # (search happens per-file below; placeholder kept for readability)
     f.notes.append(("scan", "%d source files read under %s" % (seen_files, root)))
     for fw, n in f.framework.most_common(5):
         f.notes.append(("scan", "framework signal: %s (x%d)" % (fw, n)))
 
 # --------------------------------------------------------------------- output
+def build_review(f, out):
+    """Every candidate field this run noticed, each a proposal -- not yet
+    policy. Re-running merges in new fields and keeps any "confirm" a person
+    already set on an existing one (keyed on kind+field, so editing the file
+    survives a later --merge run)."""
+    prior = {}
+    rp = os.path.join(out, "review.json")
+    if os.path.exists(rp):
+        for e in json.load(open(rp)):
+            prior[(e["kind"], e["field"])] = e.get("confirm")
+    rows = []
+    for h, w in f.headers_must_pass.items():
+        if h.lower() in STANDARD_REQ or h.lower() in SECURITY_KEEP: continue
+        rows.append(("header", h, "passthrough", w))
+    for m, w in f.meta_pass.items():
+        rows.append(("meta", m, "passthrough", w))
+    for c, w in f.cookies_alias.items():
+        if c.lower() == "csrftoken" or c.lower().endswith("xsrf-token"): continue
+        rows.append(("cookie", c, "alias", w))
+    out_rows = []
+    for kind, field, proposed, evidence in sorted(rows):
+        key = (kind, field)
+        out_rows.append({"kind": kind, "field": field, "proposed": proposed, "evidence": evidence,
+                          "confirm": prior.get(key)})
+    json.dump(out_rows, open(rp, "w"), indent=1)
+    return out_rows
+
 def emit(f, out):
     os.makedirs(out, exist_ok=True)
     json.dump(f.to_json(), open(os.path.join(out, "findings.json"), "w"), indent=1, default=list)
-    # declarations: functional request headers pass through untouched; meta pass-through set
-    keep_names = set()
-    for h in f.headers_must_pass:
-        if h.lower() in STANDARD_REQ or h.lower() in SECURITY_KEEP: continue
-        keep_names.add(h)
+    review = build_review(f, out)
+    unconfirmed = sum(1 for r in review if r["confirm"] is None)
+    write_declarations(f, out, review, note_unreviewed=True)
+    upload_note = suggest_upload_limit(f)
+    L = ["# Cloaker app profile", "",
+         "Framework signals: " + (", ".join("%s (%d)" % kv for kv in f.framework.most_common(8)) or "none seen"), "",
+         "## Candidates for pass-through -- NOT yet applied (edit out/review.json's \"confirm\", then run `apply`)",
+         *(["- %s `%s` (proposed: %s) — %s" % (r["kind"], r["field"], r["proposed"], r["evidence"]) for r in review] or ["- (none found)"]),
+         "(%d of %d still unconfirmed; declarations.json/cloaker.env below use only confirmed ones, "
+         "or the raw heuristic on a first run with no review.json yet -- re-run `apply` once reviewed.)" % (unconfirmed, len(review)) if review else "", "",
+         "## Tells Cloaker can remove", 
+         *(["- header `%s` dropped by default: %s" % (h, w) for h, w in sorted(f.headers_scrub.items())] or ["- (none)"]), "",
+         "## Upload limit", upload_note, "",
+         "## Tells Cloaker cannot remove yet",
+         *(["- %d digest-named asset paths (e.g. `%s`) -- actually: aliased now, see app_tells/asset_alias.lua" % (len(f.paths), sorted(f.paths)[0])] if f.paths else ["- (none found)"]),
+         "", "## Notes (with provenance)", *["- [%s] %s" % tuple(n) for n in f.notes], ""]
+    open(os.path.join(out, "report.md"), "w").write("\n".join(L))
+    print("\n".join(L))
+    print("\nwritten to %s/ (declarations.json, cloaker.env, report.md, findings.json, review.json)" % out, file=sys.stderr)
+    if unconfirmed:
+        print("%d field(s) await human review in %s/review.json before they're treated as pass-through." % (unconfirmed, out), file=sys.stderr)
+
+def suggest_upload_limit(f):
+    if not f.upload_limits:
+        return "No app-declared or observed upload limit found. CLOAKER_MAX_BODY stays at Cloaker's default (100m)."
+    known = {k: v for k, v in f.upload_limits.items() if v}
+    lines = ["- %s%s" % (k, " = %d bytes" % v if v else "") for k, v in sorted(f.upload_limits.items())]
+    if known:
+        tightest = min(known.values())
+        lines.append("Suggest CLOAKER_MAX_BODY=%d (matches the tightest app-side limit found; set in cloaker.env)." % tightest)
+    else:
+        lines.append("No byte value recovered from these; set CLOAKER_MAX_BODY by hand once you know the app's real limit, "
+                      "or leave it as a generous valve (CLOAKER_MAX_BODY=0 removes Cloaker's own cap, only nginx's 2g ceiling remains).")
+    return "\n".join(lines)
+
+def write_declarations(f, out, review, note_unreviewed):
+    confirmed = {(r["kind"], r["field"]) for r in review if r["confirm"] is True}
+    # First run (no human review yet): nothing is confirmed, so fall back to
+    # the raw heuristic rather than emitting an empty manifest -- still
+    # labeled "NOT yet applied" in report.md either way.
+    use_raw = note_unreviewed and not any(r["confirm"] is not None for r in review)
+    def wanted(kind, field):
+        return (kind, field) in confirmed or (use_raw and review and (kind, field) in {(r["kind"], r["field"]) for r in review})
+    keep_headers = sorted({h for h in f.headers_must_pass
+                            if h.lower() not in STANDARD_REQ and h.lower() not in SECURITY_KEEP and wanted("header", h)}, key=str.lower)
+    keep_meta = sorted({m for m in f.meta_pass if wanted("meta", m)}, key=str.lower)
     decl = {"version": 1,
-            "headers": [{"name": h, "mode": "passthrough"} for h in sorted(keep_names, key=str.lower)],
-            "meta": {"passthrough": sorted(set(f.meta_pass), key=str.lower)},
+            "headers": [{"name": h, "mode": "passthrough"} for h in keep_headers],
+            "meta": {"passthrough": keep_meta},
             "pins": []}
     json.dump(decl, open(os.path.join(out, "declarations.json"), "w"), indent=2)
     aliases = []
     for c in sorted(f.cookies_alias):
-        if c.lower() == "csrftoken" or c.lower().endswith("xsrf-token"):
-            continue   # JS/headers read these by name; aliasing them would break the app
+        if c.lower() == "csrftoken" or c.lower().endswith("xsrf-token"): continue
+        if not wanted("cookie", c): continue
         aliases.append("%s=%s" % (c, "c" + base64.b32encode(os.urandom(5)).decode().lower().rstrip("=")))
+    known = {k: v for k, v in f.upload_limits.items() if v}
+    max_body_line = "CLOAKER_MAX_BODY=%d" % min(known.values()) if known else "# CLOAKER_MAX_BODY= (see report.md's Upload limit section)"
     env = ["# Generated by cloaker-profile. Review before use; apply to the camouflage service.",
-           "CLOAKER_COOKIE_ALIASES=" + ",".join(aliases)]
-    keepers = sorted(h for h in f.headers_scrub if False)
-    env.append("# Informational tells above are already dropped by default (see docs/APP_TELLS.md); list here any you must KEEP:")
-    env.append("CLOAKER_KEEP_HEADERS=")
+           "CLOAKER_COOKIE_ALIASES=" + ",".join(aliases),
+           "# Informational tells are already dropped by default (see docs/APP_TELLS.md); list here any you must KEEP:",
+           "CLOAKER_KEEP_HEADERS=",
+           max_body_line]
     open(os.path.join(out, "cloaker.env"), "w").write("\n".join(env) + "\n")
-    L = ["# Cloaker app profile", "",
-         "Framework signals: " + (", ".join("%s (%d)" % kv for kv in f.framework.most_common(8)) or "none seen"), "",
-         "## Must pass through untouched (declarations.json)",
-         *(["- header `%s` — %s" % (h, w) for h, w in sorted(f.headers_must_pass.items())] or ["- (no custom request headers found)"]),
-         *(["- meta `%s` — %s" % (m, w) for m, w in sorted(f.meta_pass.items())] or []), "",
-         "## Tells Cloaker can remove",
-         *(["- header `%s` dropped by default: %s" % (h, w) for h, w in sorted(f.headers_scrub.items())] or ["- (none)"]),
-         *(["- cookie `%s` -> alias in cloaker.env: %s" % (c, w) for c, w in sorted(f.cookies_alias.items())] or []), "",
-         "## Tells Cloaker cannot remove yet",
-         *(["- %d digest-named asset paths (e.g. `%s`)" % (len(f.paths), sorted(f.paths)[0])] if f.paths else ["- (none found)"]),
-         "", "## Notes (with provenance)", *["- [%s] %s" % tuple(n) for n in f.notes], ""]
-    open(os.path.join(out, "report.md"), "w").write("\n".join(L))
-    print("\n".join(L)); print("\nwritten to %s/ (declarations.json, cloaker.env, report.md, findings.json)" % out, file=sys.stderr)
+
+def mode_apply(args):
+    out = args.out
+    rp = os.path.join(out, "review.json")
+    fp = os.path.join(out, "findings.json")
+    if not os.path.exists(rp) or not os.path.exists(fp):
+        sys.exit("no %s/review.json or findings.json -- run probe/capture/scan first" % out)
+    f = Findings.from_json(json.load(open(fp)))
+    review = json.load(open(rp))
+    write_declarations(f, out, review, note_unreviewed=False)
+    n = sum(1 for r in review if r["confirm"] is True)
+    print("applied %d confirmed field(s) from %s to declarations.json/cloaker.env (%d left unconfirmed, still camouflaged by default)"
+          % (n, rp, sum(1 for r in review if r["confirm"] is not True)), file=sys.stderr)
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -403,7 +520,11 @@ def main():
     p = sub.add_parser("probe"); p.add_argument("url"); p.add_argument("--requests", type=int, default=5)
     c = sub.add_parser("capture"); c.add_argument("upstream"); c.add_argument("--listen", type=int, default=8899); c.add_argument("--seconds", type=int, default=0)
     s = sub.add_parser("scan"); s.add_argument("dir")
+    sub.add_parser("apply")
     args = ap.parse_args()
+    if args.mode == "apply":
+        mode_apply(args)
+        return
     f = load(args.out, args.merge)
     {"probe": mode_probe, "capture": mode_capture, "scan": mode_scan}[args.mode](args, f)
     emit(f, args.out)

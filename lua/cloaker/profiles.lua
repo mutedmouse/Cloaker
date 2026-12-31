@@ -354,8 +354,10 @@ _M.meta_chaff_garbage = {
 }
 
 _M.meta_chaff_legit_names = {
-  "generator", "referrer", "robots", "author", "application-name",
-  "theme-color", "msapplication-TileColor",
+  -- Only names with no behavioural effect: referrer/robots/theme-color
+  -- change real browser/crawler behaviour when the value happens to be
+  -- valid, so they are exempt (see meta_chaff.lua FUNCTIONAL_META).
+  "generator", "author", "application-name", "msapplication-TileColor",
 }
 
 _M.meta_chaff_ridiculous_values = {
