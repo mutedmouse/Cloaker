@@ -17,6 +17,7 @@
 
 local core = require("cloaker.init")
 local headers_mod = require("cloaker.headers")
+local header_chaff = require("cloaker.header_chaff")
 local body_mod = require("cloaker.body")
 local padding = require("cloaker.padding")
 local profiles = require("cloaker.profiles")
@@ -35,6 +36,76 @@ local DROP_HEADERS = {
   ["keep-alive"] = true,
 }
 
+-- Same idea, request-side: headers left alone when reordering/chaffing
+-- the inbound-client -> backend request (see randomize_and_forward_request_headers
+-- below). Host is overridden anyway by nginx.conf's `proxy_set_header
+-- Host $host;` on the internal /__cloaker_upstream/ location regardless
+-- of what's in the subrequest's own header set; Content-Length/
+-- Transfer-Encoding are recomputed by nginx itself from the actual body
+-- string handed to ngx.location.capture's `body` option, not read back
+-- from these header values -- touching them here couldn't change the
+-- real transfer and risks nginx and the chaffed header disagreeing.
+local REQUEST_HEADERS_UNTOUCHED = {
+  ["host"] = true,
+  ["connection"] = true,
+  ["content-length"] = true,
+  ["transfer-encoding"] = true,
+}
+
+-- Response-side equivalent for header_chaff.apply_to_response: headers
+-- nginx always emits in its own fixed internal slot order regardless of
+-- Lua insertion order (verified empirically against the live stack, see
+-- header_chaff.lua's module doc), plus Content-Length, which doesn't
+-- exist yet at the point this runs (set afterward, from the final
+-- mutated body size) and must stay that way.
+local RESPONSE_HEADERS_SKIP_SHUFFLE = {
+  ["date"] = true,
+  ["content-type"] = true,
+  ["content-length"] = true,
+  ["connection"] = true,
+  ["server"] = true,
+}
+
+-- Rebuilds the request headers nginx will forward to the backend
+-- (ngx.location.capture subrequests inherit r->headers_in from the
+-- parent, so changes made here via ngx.req.* affect what the subrequest
+-- sends): keeps every real header the actual client sent (tracked or
+-- not -- nothing with real functional meaning is ever dropped), adds a
+-- random slate of chaff headers on top (see header_chaff.lua), then
+-- clears and re-sets the whole lot in shuffled order. Reordering only
+-- actually reaches the wire for genuinely custom header names -- see
+-- header_chaff.lua's module doc for the handful nginx always emits in
+-- its own fixed slot order regardless.
+local function randomize_and_forward_request_headers()
+  local original = ngx.req.get_headers(0, true) -- raw mode: original casing, no name normalization
+  local combined = {}
+  for name, value in pairs(original) do
+    if not REQUEST_HEADERS_UNTOUCHED[name:lower()] then
+      -- A repeated header (e.g. multiple Cookie lines) comes back as a
+      -- table of values from get_headers; join them back the way nginx
+      -- itself would before re-setting, so a multi-value header doesn't
+      -- silently collapse to just its last value.
+      if type(value) == "table" then
+        value = table.concat(value, ", ")
+      end
+      table.insert(combined, { name = name, value = value })
+    end
+  end
+  for _, chaff in ipairs(header_chaff.generate_chaff()) do
+    table.insert(combined, chaff)
+  end
+  header_chaff.shuffle(combined)
+
+  for name in pairs(original) do
+    if not REQUEST_HEADERS_UNTOUCHED[name:lower()] then
+      ngx.req.clear_header(name)
+    end
+  end
+  for _, h in ipairs(combined) do
+    ngx.req.set_header(h.name, h.value)
+  end
+end
+
 -- ngx.location.capture needs an ngx.HTTP_* method constant, not the
 -- request's method string.
 local METHOD_CONST = {
@@ -51,6 +122,12 @@ function _M.handle()
   -- the main request before capturing, since ngx.location.capture
   -- subrequests inherit r->headers_in from the parent request.
   headers_mod.randomize_request_headers()
+
+  -- Tracked-header preservation + chaff + reordering for everything
+  -- forwarded to the backend -- after UA rotation above, so the already-
+  -- rotated User-Agent gets included and reordered along with every
+  -- other real header, not bypassed by it.
+  randomize_and_forward_request_headers()
 
   -- Preserve the client's original path + query string: the capture
   -- target location (/__cloaker_upstream/) strips the prefix back off
@@ -87,6 +164,15 @@ function _M.handle()
   if hash then
     ngx.header["X-Cloaker-Body-Hash"] = hash
   end
+
+  -- Chaff + full reorder pass, now that every header this response will
+  -- carry (backend's own, decoys, X-Cloaker-*) is staged -- except
+  -- Content-Length, set last and deliberately excluded (see
+  -- RESPONSE_HEADERS_SKIP_SHUFFLE below): it's computed from the final
+  -- body size, so it can't exist yet, and it's one of the handful nginx
+  -- emits in its own fixed slot regardless of Lua order anyway.
+  header_chaff.apply_to_response(RESPONSE_HEADERS_SKIP_SHUFFLE)
+
   ngx.header["Content-Length"] = #new_body
 
   ngx.print(new_body)

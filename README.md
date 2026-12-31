@@ -24,6 +24,7 @@ scrambled.
 |---|---|---|
 | L7 response | Favicon bytes/hash, **every single request** | `lua/cloaker/favicon.lua` |
 | L7 response | HTTP header names/casing/order, decoy headers | `lua/cloaker/headers.lua` |
+| L7 request + response | Tracked-header integrity, opportunistic-fingerprinting chaff, header-count/order randomization | `lua/cloaker/header_chaff.lua`, `lua/cloaker/proxy.lua` |
 | L7 response | `<title>` text | `lua/cloaker/title.lua` |
 | L7 response | Body padding bytes (non-critical regions only) | `lua/cloaker/body.lua` |
 | L7 request (egress/upstream) | `User-Agent` | `lua/cloaker/useragent.lua` |

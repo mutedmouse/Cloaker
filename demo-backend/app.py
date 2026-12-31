@@ -33,6 +33,13 @@ class Handler(BaseHTTPRequestHandler):
                 {"status": "ok", "id": "svc-001", "version": "1.0.0", "note": "demo"}
             ).encode()
             self._send(200, body, "application/json")
+        elif self.path == "/__debug/headers":
+            # Test-only: echoes exactly what this backend received, in
+            # arrival order, so tests can verify what Cloaker's proxy
+            # layer actually forwards (tracked headers, chaff, order)
+            # instead of assuming it from reading the Lua.
+            body = json.dumps(list(self.headers.items())).encode()
+            self._send(200, body, "application/json")
         else:
             self._send(200, HTML, "text/html")
 

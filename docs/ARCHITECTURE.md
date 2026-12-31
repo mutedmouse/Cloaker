@@ -142,6 +142,54 @@ self-signed research certs, not long-lived production secrets, so that
 tradeoff is fine here; don't carry the same permissions model over if you
 swap in real issued certs.
 
+## Tracked-header integrity + chaff (`lua/cloaker/header_chaff.lua`)
+
+Every header Cloaker touches falls into exactly one of two buckets, same
+principle as `body.lua`'s critical-field hashing applied at the header
+level: **tracked** headers are operator-declared (`CLOAKER_TRACKED_HEADERS`,
+a comma-separated list -- e.g. a backend's required API key) and must
+reach the other side with name *and* value byte-identical, never dropped,
+never mutated, never usable as a chaff header name. Everything else is
+fair game: every other real header the client (or backend) actually sent
+is still forwarded (nothing with real functional meaning is ever silently
+dropped), with a random number of chaff headers (0 to
+`CLOAKER_HEADER_CHAFF_MAX`, default 6) layered on top, drawn from two
+deliberately different pools so two different classes of opportunistic
+fingerprinting both fail:
+- a made-up header name with a made-up value (defeats "does an
+  unexpected header exist at all")
+- a real, plausible header name (`X-Forwarded-For`, `CF-Ray`, ...) with a
+  value no real client or server would ever actually send (defeats "is
+  this a plausible-looking header name" without checking its content)
+
+The whole combined set -- real headers, tracked or not, plus chaff -- is
+then shuffled and re-applied in randomized order, on both directions:
+`proxy.lua` does this for the request Cloaker forwards from the real
+client to its own backend, and for the response it sends back. HTTP
+header order carries no semantic meaning (RFC 7230 S3.2.2), so
+randomizing it can't break anything that reads headers correctly, only
+anything fingerprinting on a fixed position.
+
+One real, load-bearing nginx limitation, verified empirically rather than
+assumed: a handful of headers (`Date`, `Content-Type`, `Content-Length`,
+`Connection`, `Server`) are "special" to nginx's own header-output
+filter and are always emitted in nginx's fixed internal slot order,
+regardless of what order Lua sets them in -- confirmed by watching the
+same request's headers come back in the same relative position for those
+five across repeated requests even while every other header's position
+visibly changed. Only genuinely custom header names -- which is
+everything this module chaffs, and any tracked header an operator would
+plausibly declare -- actually reach the wire in Lua's insertion order.
+`header_chaff.lua` excludes those five from its reorder pass rather than
+pretending to control something it can't.
+
+Verified live against the real stack with a declared tracked header
+(`CLOAKER_TRACKED_HEADERS=X-Api-Key`): across repeated requests, the
+tracked header's value reached the backend byte-identical every time
+(confirmed via a small test-only `/__debug/headers` echo endpoint added
+to `demo-backend/app.py`), while its position among the other headers,
+and the chaff set surrounding it, both changed every request.
+
 ## Request flow (one connection)
 
 1. TCP SYN lands on the `stream{}` listener (`stream/stream.conf`).
@@ -257,4 +305,7 @@ All pools (header sets, favicons, titles, UA strings, TLS profile
 parameters) live in `lua/cloaker/profiles.lua` and `tls/profiles/*.conf` so
 you can swap in your own corpora without touching proxy logic — e.g. to
 mimic a specific CDN's header fingerprint or a specific server stack's TLS
-profile for a controlled detection test.
+profile for a controlled detection test. `CLOAKER_TRACKED_HEADERS` (a
+comma-separated list) and `CLOAKER_HEADER_CHAFF_MAX` (default 6) configure
+`header_chaff.lua`'s tracked-header allowlist and chaff volume per
+deployment, since what's functionally required differs per target.

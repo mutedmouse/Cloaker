@@ -16,6 +16,34 @@ _M.decoy_headers = {
   { name = "Vary", value_pool = { "Accept-Encoding", "Accept-Encoding, Accept-Language" } },
 }
 
+-- Opportunistic-fingerprinting chaff (lua/cloaker/header_chaff.lua), two
+-- deliberately distinct categories layered on top of decoy_headers above:
+--  - chaff_garbage_headers: names nothing real ever sends. Defeats a
+--    check keyed on "does an unusual/unexpected header exist at all,"
+--    regardless of its value.
+--  - chaff_legit_names + chaff_ridiculous_values: REAL header names a
+--    legitimate client, CDN, or proxy might plausibly send, paired with
+--    a value no real one ever would. Defeats a different check: "is
+--    this a plausible real-world header name" without validating its
+--    content -- these look right at a glance, wrong on inspection.
+_M.chaff_garbage_headers = {
+  "X-Zqlm-Trace", "X-Orbital-Sync", "X-Fathom-Depth", "X-Quanta-Echo",
+  "X-Harbor-Token", "X-Vellum-State", "X-Drift-Session", "X-Glyph-Seq",
+  "X-Palisade-Id", "X-Cobalt-Phase",
+}
+
+_M.chaff_legit_names = {
+  "X-Forwarded-For", "X-Real-IP", "X-Correlation-Id", "X-Amzn-Trace-Id",
+  "CF-Ray", "X-Cache-Hits", "X-Served-By", "X-Backend-Server",
+  "X-Runtime", "X-B3-Traceid",
+}
+
+_M.chaff_ridiculous_values = {
+  "999.999.999.999", "-1", "undefined", "NaN", "0x00000000",
+  "null; DROP TABLE users; --", string.rep("A", 64),
+  "00000000-0000-0000-0000-000000000000", "{{7*7}}", "../../etc/passwd",
+}
+
 -- Header name -> list of acceptable casing variants (HTTP header names are
 -- case-insensitive, so this is purely cosmetic/fingerprint camouflage).
 _M.header_casing_variants = {

@@ -1,10 +1,14 @@
 -- Cloaker: header randomization (access_by_lua + header_filter_by_lua).
 -- Varies: casing of known headers, presence/order of decoy headers,
--- Server header value, X-Request-Id. Never touches headers the backend
--- explicitly marks as critical via ngx.ctx.cloaker_keep_headers.
+-- Server header value, X-Request-Id. Never touches an operator-declared
+-- tracked header (see header_chaff.lua/CLOAKER_TRACKED_HEADERS) -- those
+-- are exempt from re-casing and chaff-collision here for the same reason
+-- proxy.lua's request-side handling exempts them: their value is real
+-- functional state (e.g. an API key), not camouflage surface.
 
 local core = require("cloaker.init")
 local profiles = require("cloaker.profiles")
+local header_chaff = require("cloaker.header_chaff")
 
 local _M = {}
 
@@ -16,7 +20,7 @@ function _M.randomize_request_headers()
 end
 
 function _M.randomize_response_headers()
-  local keep = ngx.ctx.cloaker_keep_headers or {}
+  local keep = header_chaff.tracked_headers()
 
   -- 1) Server header value rotation.
   if not keep["server"] then

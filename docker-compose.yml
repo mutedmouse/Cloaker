@@ -13,6 +13,12 @@ services:
       - ./lua:/etc/nginx/lua:ro
     environment:
       - CLOAKER_PROFILE=shared
+      # Example only, left unset by default: a comma-separated list of
+      # header names this deployment must forward untouched end to end
+      # (e.g. an API key a real backend requires) -- see
+      # lua/cloaker/header_chaff.lua. Uncomment and edit for your own
+      # backend's real required headers:
+      # - CLOAKER_TRACKED_HEADERS=X-Api-Key
     depends_on: [demo-backend]
     networks: [cloaker]
 
