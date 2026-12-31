@@ -83,11 +83,26 @@ services:
       interval: 2s
       retries: 20
 
+  # Optional (docs/GATEWAY.md): Upgrade->TCP bridge for the designated
+  # tunnel path. `docker compose --profile gateway up`. Needs
+  # gateway/state/ from gateway/gen.sh and CLOAKER_GATEWAY_TARGET=host:port.
+  gateway-bridge:
+    image: python:3-alpine
+    profiles: [gateway]
+    volumes:
+      - ./gateway/bridge.py:/b.py:ro
+      - ./gateway/state:/g:ro
+    command: ["sh", "-c", "exec python /b.py 9000 @/g/secret $${CLOAKER_GATEWAY_TARGET}"]
+    environment:
+      - CLOAKER_GATEWAY_TARGET=${CLOAKER_GATEWAY_TARGET:-}
+    networks: [cloaker]
+
   profile-a:
     build: *openresty_h2_patched_build
     volumes:
       - ./tls/profiles/profile-a.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
       - ./tls/certs/profile-a:/etc/cloaker/certs/profile-a
+      - ./gateway/state:/etc/cloaker/gateway:ro
       - ./lua:/etc/nginx/lua:ro
     depends_on:
       camouflage:
@@ -101,6 +116,7 @@ services:
     volumes:
       - ./tls/profiles/profile-b.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
       - ./tls/certs/profile-b:/etc/cloaker/certs/profile-b
+      - ./gateway/state:/etc/cloaker/gateway:ro
       - ./lua:/etc/nginx/lua:ro
     depends_on:
       camouflage:
@@ -114,6 +130,7 @@ services:
     volumes:
       - ./tls/profiles/profile-c.conf:/usr/local/openresty/nginx/conf/nginx.conf:ro
       - ./tls/certs/profile-c:/etc/cloaker/certs/profile-c
+      - ./gateway/state:/etc/cloaker/gateway:ro
       - ./lua:/etc/nginx/lua:ro
     depends_on:
       camouflage:
