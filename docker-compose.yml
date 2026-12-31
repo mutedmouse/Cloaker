@@ -19,6 +19,11 @@ services:
       # lua/cloaker/header_chaff.lua. Uncomment and edit for your own
       # backend's real required headers:
       # - CLOAKER_TRACKED_HEADERS=X-Api-Key
+      # Body chaff flooding defaults (0-20 blocks, up to 512 bytes each)
+      # are active out of the box -- see lua/cloaker/body.lua. Uncomment
+      # to tune the volume for a specific deployment/test:
+      # - CLOAKER_BODY_CHAFF_MAX=20
+      # - CLOAKER_BODY_CHAFF_BLOCK_BYTES_MAX=512
     depends_on: [demo-backend]
     networks: [cloaker]
 

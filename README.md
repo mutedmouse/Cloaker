@@ -27,7 +27,7 @@ scrambled.
 | L7 request + response | Tracked-header integrity, opportunistic-fingerprinting chaff, header-count/order randomization | `lua/cloaker/header_chaff.lua`, `lua/cloaker/proxy.lua` |
 | L7 request + response | Header key/value translation (round-trip, wire form never the real one) | `lua/cloaker/header_translate.lua` |
 | L7 response | `<title>` text | `lua/cloaker/title.lua` |
-| L7 response | Body padding bytes (non-critical regions only) | `lua/cloaker/body.lua` |
+| L7 response | Body chaff flooding -- size + hash vary every request (critical fields tracked, never touched) | `lua/cloaker/body.lua` |
 | L7 request (egress/upstream) | `User-Agent` | `lua/cloaker/useragent.lua` |
 | L7 | Response byte-length jitter / chunk fuzzing | `lua/cloaker/padding.lua` |
 | L4/TLS | Certificate identity + chain, **per connection**, continuously-churning pool | `lua/cloaker/cert_pool.lua`, `certgen/` |

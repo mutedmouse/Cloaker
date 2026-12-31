@@ -245,6 +245,42 @@ restored the real value (`real-trace-abc123` in the test) before it
 reached the backend again -- confirmed via the same `/__debug/headers`
 endpoint, not assumed from the code.
 
+## Body chaff flooding (`lua/cloaker/body.lua`)
+
+Same tracked/chaff split as the header system above, applied to the
+response body instead of headers. The "tracked" side already existed:
+`profiles.critical_field_patterns` names the fields (`status`, `id`,
+`version` in the demo backend) that must survive byte-identical, and
+`hash_critical_fields` hashes just those matches (never the whole body)
+before any mutation, exposed as `X-Cloaker-Body-Hash` for a test harness
+to pin.
+
+What changed: the non-critical side used to be a token gesture -- 0 to 3
+tiny comments/whitespace runs, a few bytes each -- when Andrew's ask was
+for the same model as header chaff, applied here: deliberately flood
+everything that isn't tracked, so size and hash both vary meaningfully on
+effectively every request, not just technically. `pad_html`/`pad_json`
+now insert a random (`0` to `CLOAKER_BODY_CHAFF_MAX`, default 20) number
+of chaff blocks, each a random (`1` to
+`CLOAKER_BODY_CHAFF_BLOCK_BYTES_MAX`, default 512) number of bytes --
+HTML comments for `text/html`, insignificant whitespace for
+`application/json` (valid per RFC 8259, ignored between tokens). The JSON
+path targets a random comma occurrence per block rather than always the
+first, so the flood actually spreads through the body instead of piling
+up in one spot; it's capped at however many commas the body actually has,
+so a tiny JSON response still gets flooded as much as its own shape
+allows rather than erroring. Unknown/binary content types are still left
+completely untouched -- camouflage must never risk corrupting a payload
+it doesn't know how to parse.
+
+Verified live against the real stack: 15 requests to `/api/status`
+(JSON) showed the response body swinging from 379 to 6174 bytes while
+`X-Cloaker-Body-Hash` stayed byte-identical across every one -- the
+flood is real, and it never touches what's tracked. Confirmed the JSON
+still parses cleanly at every size (`json.load` against three separate
+fetches). Full regression (`tests/smoke.sh`) still passes with no
+critical-field drift.
+
 ## Request flow (one connection)
 
 1. TCP SYN lands on the `stream{}` listener (`stream/stream.conf`).
@@ -444,4 +480,9 @@ deployment, since what's functionally required differs per target.
 (default 6) are env-driven the same way; `egressHeaderTranslations`
 (empty by default) is declared directly in code rather than via env var,
 since it's a structured real-key → wire-keys/value-map declaration, not a
-flat list.
+flat list. `CLOAKER_BODY_CHAFF_MAX` (default 20) and
+`CLOAKER_BODY_CHAFF_BLOCK_BYTES_MAX` (default 512) configure `body.lua`'s
+flood volume the same way; `profiles.critical_field_patterns` stays the
+tracked side and isn't env-driven, since which fields are critical is a
+property of the backend's own response shape, not a per-deployment
+toggle.
