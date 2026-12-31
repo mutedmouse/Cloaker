@@ -69,8 +69,7 @@ startup (keygen is the expensive step; issuing a fresh self-signed cert
 around a reused key -- new serial, CN, SAN, validity each time -- is
 cheap, which is what makes this a live pool instead of a batch job) and
 keeps each profile's pool directory (`tls/certs/<profile>/pool/NNN/`)
-topped up to `CLOAKER_CERT_POOL_SIZE` (default 2000) on a tick
-(`CLOAKER_CERT_TICK`, default 5s).
+topped up to `CLOAKER_CERT_POOL_SIZE` (default 2000).
 
 Retirement is use-count-based, not time-based, per Andrew's "conference
 that can only fit N people -- every time one leaves, another is let in"
@@ -80,25 +79,56 @@ across all of a worker process's siblings -- a plain Lua table is NOT,
 since each OpenResty worker runs its own private Lua VM. Once a slot's
 counter reaches `CLOAKER_CERT_MAX_USES` (default 50), that worker deletes
 the slot's cert/key files itself (the pool volume mount can no longer be
-`:ro` for this reason) and resets the counter. `certgen` is deliberately
-stateless -- it never tracks usage itself, just notices a slot's files are
-missing on its next tick and mints a replacement into that same slot
-number. A generous `CLOAKER_CERT_MAX_AGE` (default 2h) exists purely as a
-safety net for a cold slot that's never selected, not as the primary
-retirement trigger.
+`:ro` for this reason) and resets the counter.
 
-Getting this right took three real bugs, found only by testing live
-TLS handshakes end-to-end rather than trusting the code in isolation:
-an `ngx.notice` typo (should be `ngx.NOTICE`) crashed the Lua handler
-on every retirement attempt, silently masking the next two bugs; the
-pool's bind mounts were `:ro`, so worker-side deletes failed with
-`Permission denied`; and even after making the mount read-write,
+Hiring is event-driven, not polled: the instant a worker retires a slot,
+it fires an async `POST /hire?profile=X&slot=N` at a small internal HTTP
+endpoint `certgen` exposes (`certgen:8090`, `expose:`-only -- never
+reachable from the host), which mints the replacement right away.
+"cert-retire == queue cert-hire," in Andrew's framing -- retirement is
+the event that drives hiring, not something a separate poller discovers
+later. `certgen` is still deliberately stateless (it never tracks usage
+itself), and its background tick (`CLOAKER_CERT_TICK`, default 30s) still
+runs, but purely as a self-heal sweep for whatever the hire call might
+miss (a dropped request, `certgen` restarting mid-event, a slot never
+issued at startup) -- never the primary path. A generous
+`CLOAKER_CERT_MAX_AGE` (default 2h) exists purely as a safety net for a
+cold slot that's never selected.
+
+Getting this right took real bugs, found only by testing live TLS
+handshakes end-to-end rather than trusting the code in isolation. In the
+retirement path: an `ngx.notice` typo (should be `ngx.NOTICE`) crashed the
+Lua handler on every retirement attempt, silently masking the next two
+bugs; the pool's bind mounts were `:ro`, so worker-side deletes failed
+with `Permission denied`; and even after making the mount read-write,
 `certgen`'s `os.MkdirAll(dir, 0o777)` was still silently downgraded to
 `0o755` by the container's default umask (standard POSIX `mkdir()`
 behavior, not Go-specific) -- fixed with an explicit `os.Chmod` after
-`MkdirAll`, since `Chmod` sets the exact mode regardless of umask.
-Verified live afterward: specific slots were observed being retired and
-reissued with new serials within one tick, repeatedly, with no restart.
+`MkdirAll`, since `Chmod` sets the exact mode regardless of umask. In the
+hiring path, once it became event-driven: `ngx.socket.tcp():connect()`
+doesn't use the container's normal DNS resolution -- OpenResty's cosocket
+layer resolves hostnames through nginx's own async resolver, not libc --
+so the hire request failed with "no resolver defined" until an explicit
+`resolver 127.0.0.11;` (Docker's embedded DNS) was added to each TLS
+profile's `http{}` block; `proxy_pass` elsewhere in this stack never
+needed this because it resolves upstream hostnames differently, at config
+load/reload time. Verified live afterward: a retirement's log line and
+its replacement's freshly-minted serial landed in the same second, well
+inside the 30s self-heal window, confirming the direct event path fired
+rather than the sweep catching it later.
+
+A separate, earlier fix worth distinguishing from the above: the pool
+cache originally eagerly parsed every slot's PEM cert+key on every
+refresh, which measurably blocked the worker doing it (~180-250ms at the
+2000-cert default, since the parse calls have no yield points) for work
+where only 1 of those parses is ever used per handshake. `cert_pool.lua`
+now caches just which slot *paths* exist (a cheap existence check) and
+parses only the one selected slot at request time -- sub-millisecond, on
+every handshake, with no periodic stall. OpenResty has no real
+multithreading to offload this kind of work onto (one Lua VM per worker
+process; `worker_processes auto` is nginx's actual parallelism lever, and
+it was already in use), so the fix was removing the wasted work, not
+finding somewhere else to run it.
 
 One operational note this took a live debugging pass to find: OpenResty
 worker processes run unprivileged (`nobody` by default), unlike the

@@ -12,10 +12,16 @@
 // used up to CLOAKER_CERT_MAX_USES times (see
 // lua/cloaker/cert_pool.lua, which tracks that via an nginx shared dict
 // and deletes a slot's files once it's "retired") before it needs
-// replacing. certgen's only job is to notice a slot's files are
-// missing -- retired, or never issued yet -- and "hire" a replacement by
-// minting a fresh cert into it. Nothing ever needs a restart, and the
-// pool is never regenerated as one batch.
+// replacing. certgen's job is to "hire" a replacement by minting a fresh
+// cert into a slot the moment it's retired -- event-driven, not polled:
+// cert_pool.lua calls POST /hire?profile=X&slot=N on this daemon the
+// instant it deletes a slot's files, so "cert-retire == queue cert-hire"
+// (Andrew's framing) is a literal, synchronous pipeline, not two
+// independent loops that happen to converge eventually. A slow background
+// tick still exists, but purely as a self-heal sweep for anything that
+// call missed (a dropped request, certgen restarting mid-event, a slot
+// never issued at startup) -- never the primary path. Nothing ever needs
+// a restart, and the pool is never regenerated as one batch.
 //
 // "More mutable" was the other ask: byte-editing an issued certificate
 // directly isn't actually viable -- every field that matters (serial,
@@ -43,6 +49,7 @@ import (
 	"log"
 	"math/big"
 	mrand "math/rand"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -159,10 +166,38 @@ func newProfilePool(profile, certRoot string, size int, maxAge time.Duration) *p
 	}
 }
 
-// refill (re)issues any slot whose cert file is missing (deleted by
-// cert_pool.lua on retirement, or never created yet) or has aged past
-// maxAge, writing atomically so a worker process reading the pool
-// mid-write never sees a half-written cert/key pair.
+// refillSlot (re)issues a single slot unconditionally -- used both by the
+// bulk self-heal sweep below and, more importantly, by the HTTP hire
+// endpoint, which is the primary trigger now: cert_pool.lua calls it the
+// instant it retires a slot, instead of certgen finding out passively on
+// its next tick. "cert-retire == queue cert-hire", in Andrew's framing --
+// retirement itself is the event that drives hiring, not a timer.
+func (p *profilePool) refillSlot(keys []reusableKey, idx int) error {
+	slotDir := filepath.Join(p.poolDir, fmt.Sprintf("%03d", idx))
+	rk := keys[mrand.Intn(len(keys))]
+	now := time.Now()
+	cn := fmt.Sprintf("cloaker-%s-slot%03d-%d.test", p.profile, idx, now.UnixNano())
+
+	// Issued certs are long-lived relative to how long they'll actually
+	// live in the pool: real retirement happens by use count (files
+	// deleted out from under a perfectly valid, unexpired cert), not by
+	// the cert's own NotAfter. maxAge is only a backstop, so give the
+	// cert itself plenty of headroom.
+	certPEM, keyPEM, err := issueCert(rk, cn, p.maxAge*3)
+	if err != nil {
+		return fmt.Errorf("profile %s slot %d: %w", p.profile, idx, err)
+	}
+	if err := atomicWritePair(slotDir, certPEM, keyPEM); err != nil {
+		return fmt.Errorf("profile %s slot %d: %w", p.profile, idx, err)
+	}
+	return nil
+}
+
+// refill is now a self-heal sweep, not the primary refill path: it catches
+// anything the HTTP hire endpoint missed (a slot retired while certgen
+// itself was restarting, a dropped request, a slot that was simply never
+// issued yet at startup). It only acts on a slot that's actually missing
+// or aged past maxAge -- a live, in-use slot is left alone.
 func (p *profilePool) refill(keys []reusableKey) (issued int, err error) {
 	now := time.Now()
 	for i := 0; i < p.size; i++ {
@@ -174,20 +209,8 @@ func (p *profilePool) refill(keys []reusableKey) (issued int, err error) {
 			continue // still live, nothing to do
 		}
 
-		rk := keys[mrand.Intn(len(keys))]
-		cn := fmt.Sprintf("cloaker-%s-slot%03d-%d.test", p.profile, i+1, now.UnixNano())
-
-		// Issued certs are long-lived relative to how long they'll
-		// actually live in the pool: real retirement happens by use
-		// count (files deleted out from under a perfectly valid,
-		// unexpired cert), not by the cert's own NotAfter. maxAge is
-		// only a backstop, so give the cert itself plenty of headroom.
-		certPEM, keyPEM, genErr := issueCert(rk, cn, p.maxAge*3)
-		if genErr != nil {
-			return issued, fmt.Errorf("profile %s slot %d: %w", p.profile, i+1, genErr)
-		}
-		if writeErr := atomicWritePair(slotDir, certPEM, keyPEM); writeErr != nil {
-			return issued, fmt.Errorf("profile %s slot %d: %w", p.profile, i+1, writeErr)
+		if genErr := p.refillSlot(keys, i+1); genErr != nil {
+			return issued, genErr
 		}
 		issued++
 	}
@@ -264,7 +287,11 @@ func main() {
 	profiles := strings.Split(getenv("CLOAKER_CERT_PROFILES", "profile-a,profile-b,profile-c"), ",")
 	poolSize := getenvInt("CLOAKER_CERT_POOL_SIZE", 2000)
 	maxAge := getenvDuration("CLOAKER_CERT_MAX_AGE", 2*time.Hour)
-	tick := getenvDuration("CLOAKER_CERT_TICK", 5*time.Second)
+	// Self-heal only now -- the primary refill path is the /hire endpoint
+	// below, triggered immediately on retirement. 30s is plenty for a
+	// safety net; it's no longer the thing standing between a retired
+	// slot and its replacement under normal operation.
+	tick := getenvDuration("CLOAKER_CERT_TICK", 30*time.Second)
 
 	keys, err := generateReusableKeys()
 	if err != nil {
@@ -294,21 +321,22 @@ func main() {
 	}
 
 	pools := make([]*profilePool, 0, len(profiles))
-	var wg sync.WaitGroup
+	poolByName := make(map[string]*profilePool, len(profiles))
 	for _, profile := range profiles {
 		profile = strings.TrimSpace(profile)
 		if profile == "" {
 			continue
 		}
-		pools = append(pools, newProfilePool(profile, certRoot, poolSize, maxAge))
+		p := newProfilePool(profile, certRoot, poolSize, maxAge)
+		pools = append(pools, p)
+		poolByName[profile] = p
 	}
 
-	log.Printf("certgen: managing %d profile(s), pool size %d/profile, fallback max age %s, tick %s",
-		len(pools), poolSize, maxAge, tick)
+	addr := getenv("CLOAKER_CERTGEN_LISTEN", ":8090")
+	log.Printf("certgen: managing %d profile(s), pool size %d/profile, fallback max age %s, self-heal sweep %s, hire endpoint %s",
+		len(pools), poolSize, maxAge, tick, addr)
 
-	ticker := time.NewTicker(tick)
-	defer ticker.Stop()
-
+	var wg sync.WaitGroup
 	refillAll := func() {
 		wg.Add(len(pools))
 		for _, p := range pools {
@@ -328,8 +356,53 @@ func main() {
 	}
 
 	refillAll() // fill the pool immediately on startup rather than waiting a full tick
+	go serveHireEndpoint(addr, poolByName, keys)
+
+	// Primary refill is now event-driven, via /hire below -- cert_pool.lua
+	// calls it the instant it retires a slot. This ticker is only a
+	// self-heal sweep for anything that call missed (certgen restart,
+	// dropped request, a slot never issued at startup), hence the longer
+	// default tick than before.
+	ticker := time.NewTicker(tick)
+	defer ticker.Stop()
 	for range ticker.C {
 		refillAll()
+	}
+}
+
+// serveHireEndpoint is the event side of "cert-retire == queue cert-hire":
+// cert_pool.lua calls POST /hire?profile=X&slot=N the moment it deletes a
+// slot's files, and this mints the replacement right away instead of
+// waiting for the next self-heal tick to notice the gap.
+func serveHireEndpoint(addr string, pools map[string]*profilePool, keys []reusableKey) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/hire", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
+		profile := r.URL.Query().Get("profile")
+		slotStr := r.URL.Query().Get("slot")
+		p, ok := pools[profile]
+		if !ok {
+			http.Error(w, "unknown profile", http.StatusNotFound)
+			return
+		}
+		slot, err := strconv.Atoi(slotStr)
+		if err != nil || slot < 1 {
+			http.Error(w, "invalid slot", http.StatusBadRequest)
+			return
+		}
+		if err := p.refillSlot(keys, slot); err != nil {
+			log.Printf("certgen: hire endpoint: %v", err)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	srv := &http.Server{Addr: addr, Handler: mux}
+	if err := srv.ListenAndServe(); err != nil {
+		log.Fatalf("certgen: hire endpoint server: %v", err)
 	}
 }
 

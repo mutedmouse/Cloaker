@@ -32,6 +32,12 @@ services:
     volumes:
       - ./tls/certs:/etc/cloaker/certs
     networks: [cloaker]
+    # Internal-only hire endpoint (see certgen/main.go's serveHireEndpoint):
+    # cert_pool.lua calls POST certgen:8090/hire the instant it retires a
+    # slot, so the replacement is minted immediately rather than waiting
+    # for the self-heal tick. No `ports:` -- never reachable from the host,
+    # only from other containers on this compose network, by service name.
+    expose: ["8090"]
     healthcheck:
       test: ["CMD-SHELL", "test -f /etc/cloaker/certs/profile-a/fullchain.pem && test -f /etc/cloaker/certs/profile-b/fullchain.pem && test -f /etc/cloaker/certs/profile-c/fullchain.pem"]
       interval: 2s

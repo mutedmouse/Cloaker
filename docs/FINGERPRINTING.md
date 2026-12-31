@@ -123,25 +123,49 @@ pool topped up at a configurable size (`CLOAKER_CERT_POOL_SIZE`, default
 been handed out via a cross-worker shared dict (`ngx.shared.DICT` -- a
 plain Lua table would NOT be shared across OpenResty's separate worker
 processes); once a slot crosses `CLOAKER_CERT_MAX_USES` (default 50), that
-worker deletes the slot's cert/key files and resets its counter. `certgen`
-notices the gap on its next tick (`CLOAKER_CERT_TICK`, default 5s) and
-mints a replacement into the same slot -- a "hire" to fill the "retired"
-slot's seat, in Andrew's framing. Verified live end-to-end at small scale
-(pool size 5, max 3 uses): watched specific slots get retired and reissued
-with new serials within one tick, repeatedly, with no restart. Byte-editing
-a cert after it's signed isn't viable -- every field that matters (serial,
-validity, SAN, public key) sits inside the one blob the signature actually
-covers, so any post-signature edit invalidates it; cheap resigning with a
-reused key gets the same practical mutability without breaking validity.
+worker deletes the slot's cert/key files and resets its counter.
 
-One measured, real tradeoff: `cert_pool.lua` re-scans the pool from disk
-every `CLOAKER_CERT_POOL_REFRESH_SECONDS` (default 10s) per worker, and at
-the full 2000-cert/profile default, that cold-cache parse (`parse_pem_cert`
-+ `parse_pem_priv_key` over up to 2000 files, no yield points) blocks that
-worker for roughly 180-250ms -- measured directly, not estimated. This
-recurs once per worker per refresh interval, not per request; it's exposed
-as a tunable specifically so it's a documented, adjustable cost rather than
-a hidden one.
+Retirement and hiring are wired together as a direct event, not two
+independent polling loops that happen to converge eventually --
+"cert-retire == queue cert-hire", in Andrew's framing. The instant a
+worker retires a slot, it fires an async `POST /hire?profile=X&slot=N` at
+`certgen`'s internal HTTP endpoint (`certgen:8090`, never exposed to the
+host), which mints the replacement immediately; `certgen`'s own tick
+(`CLOAKER_CERT_TICK`, default 30s) still runs, but purely as a self-heal
+sweep for anything that call missed (a dropped request, `certgen`
+restarting mid-event), never the primary path. Verified live end-to-end
+at small scale (pool size 5, max 3 uses): the retirement log line and the
+hired replacement's fresh serial landed in the same second, well inside
+the 30s self-heal window, confirming the event path fired rather than the
+sweep catching it later. Byte-editing a cert after it's signed isn't
+viable -- every field that matters (serial, validity, SAN, public key)
+sits inside the one blob the signature actually covers, so any
+post-signature edit invalidates it; cheap resigning with a reused key
+gets the same practical mutability without breaking validity.
+
+One real bug this surfaced: `ngx.socket.tcp():connect()` doesn't use the
+container's normal DNS resolution -- OpenResty's cosocket layer resolves
+hostnames through nginx's own async resolver, not libc, and needs an
+explicit `resolver` directive (`127.0.0.11`, Docker's embedded DNS on a
+compose network) or every hire request fails with "no resolver defined."
+`proxy_pass` elsewhere in this stack never needed this because it
+resolves upstream hostnames differently, at config load/reload time, not
+through a Lua cosocket at request time.
+
+A second real bug, fixed earlier and worth restating here since it's what
+made the event-driven design practical instead of just correct: the
+original pool cache eagerly parsed every slot's PEM cert+key on every
+refresh, which measurably blocked the worker doing it -- ~180-250ms
+observed live at a 2000-cert/profile pool, since `parse_pem_cert`/
+`parse_pem_priv_key` have no yield points -- for work where only 1 of
+those ~2000 parses is ever used per handshake. `cert_pool.lua` now caches
+only which slot *paths* exist (a cheap directory-existence scan, still on
+`CLOAKER_CERT_POOL_REFRESH_SECONDS`, default 10s) and parses just the one
+selected slot's PEM at request time, which is sub-millisecond. OpenResty
+has no real multithreading to offload this onto either way -- one Lua VM
+per worker process; `worker_processes` (already `auto`) is nginx's actual
+parallelism lever -- so removing the wasted work was the fix, not finding
+somewhere else to run it.
 
 ## JARM
 JARM sends 10 crafted ClientHellos with varying TLS versions/cipher
