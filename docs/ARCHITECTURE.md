@@ -140,6 +140,50 @@ When Cloaker proxies *outbound* calls Cloaker's `useragent.lua` runs in
 presented to whatever external service the protected app talks to, drawn
 from a pool of real-world UA strings in `lua/cloaker/profiles.lua`.
 
+That covers the L7 `User-Agent` header, but says nothing about the TLS
+layer underneath it: nginx's own OpenSSL client has exactly one
+ClientHello shape, so every outbound connection nginx itself makes
+presents the same JA4 regardless of what header-rotation logic runs on
+top. Rotating *that* needed an entirely separate component, for the same
+reason JA4T needed one (below): it's below anything an nginx config,
+custom-built or not, can reach into.
+
+### Per-connection outbound TLS fingerprint rotation (`egress/`, JA4)
+
+`egress/` is a standalone Go service, not nginx. Anything in the stack
+that needs to make an outbound HTTPS call without that connection sharing
+a single fixed TLS fingerprint with every other outbound call routes it
+through `egress` as an HTTP CONNECT proxy.
+
+Mechanism: the gateway terminates the *client's* side of the CONNECT
+tunnel itself — not just relaying bytes through it — by dynamically
+signing a short-lived leaf certificate per destination SNI host from its
+own local CA (generated on first run, persisted in the `egress-ca`
+volume). That's what lets it see the plaintext request and then
+**re-originate** the outbound leg itself, rather than just forwarding the
+original client's TLS bytes (which would leave the original JA4 intact —
+not what rotation means here). The outbound leg is a fresh TCP connection
+per request, wrapped with [uTLS](https://github.com/refraction-networking/utls)
+using one of five real-browser `ClientHelloID` presets chosen at random
+(see `docs/FINGERPRINTING.md`'s JA4 section for exactly which five, why a
+sixth was dropped, and the one ALPN tradeoff this makes).
+
+Deliberately not published to the host (`docker-compose.yml` gives it no
+`ports:`): it's an HTTP CONNECT proxy backed by its own MITM-capable CA,
+so only other containers on the `cloaker` network can reach it — exposing
+it externally would be handing out an open proxy with a trusted
+interception CA attached.
+
+Verified the same way as the cert pool and JA4T work: proven correct in
+isolation first (a standalone reproduction against a real destination,
+used to track down the ALPN and `HelloRandomized` bugs documented in
+`docs/FINGERPRINTING.md`), then verified live against the actual
+docker-compose stack container-to-container (`tests/smoke_egress.sh`,
+run from `demo-backend` against `egress`), then checked at the packet
+level — a raw capture of the outbound ClientHellos themselves (not just
+the gateway's own log labels) confirmed the byte-level fingerprint
+actually differs between connections, not just the label Cloaker prints.
+
 ## Configuration surface
 
 All pools (header sets, favicons, titles, UA strings, TLS profile

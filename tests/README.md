@@ -75,3 +75,29 @@ for _ in range(10):
 Each `Flags [S.]` line's `options [...]` should show a different order
 across connections. `scripts/rotate_certs.sh`'s TLS-profile split has
 nothing to do with this check -- JA4T lives entirely below TLS.
+
+## Outbound JA4 check (`tests/smoke_egress.sh`)
+
+Covers `egress/`, the CONNECT-terminating gateway that rotates the
+*outbound* TLS ClientHello fingerprint (see `docs/FINGERPRINTING.md`'s JA4
+section). Run it against the live stack, container-to-container (not from
+the host -- see the note below):
+
+```bash
+docker compose up -d
+./tests/smoke_egress.sh 10 github.com
+```
+
+It drives 10 real HTTPS requests to the target through `egress` from
+inside `demo-backend` (`tests/egress_client.py` does the CONNECT + TLS
+handshake over a raw socket, trusting only the gateway's own `/ca.crt`),
+then greps the gateway's logs for how many distinct browser
+`ClientHelloID` profiles it picked across those connections. Fails if any
+request fails, or if fewer than 2 distinct profiles show up.
+
+If this fails with `x509: certificate signed by unknown authority` *from
+the host* rather than from inside a container, you're very likely running
+in an environment that transparently intercepts outbound HTTPS at the
+network level for its own purposes (some sandboxed CI/dev environments do
+this) -- that's a property of where you're testing, not of Cloaker, and
+container-to-container testing (as the script already does) avoids it.

@@ -79,6 +79,31 @@ services:
       - CLOAKER_JA4T_PORT=8443
     depends_on: [stream-router]
 
+  # Outbound/egress JA4 rotation: a CONNECT-terminating forward proxy that
+  # any component needing to make outbound HTTPS calls (health pings,
+  # callbacks, outbound probes) routes through, so those connections don't
+  # all share one fixed client TLS fingerprint. It re-originates each
+  # outbound TLS handshake itself using uTLS, picking a random real-browser
+  # ClientHello shape (Chrome/Firefox/Safari/iOS/Edge/randomized) per
+  # connection -- see egress/main.go and docs/FINGERPRINTING.md.
+  #
+  # Deliberately NOT published to the host: this is an internal HTTP
+  # CONNECT proxy backed by its own MITM CA, so exposing it externally
+  # would hand out an open proxy. It's only reachable from other
+  # containers on the `cloaker` network. The CA it generates on first run
+  # is a throwaway research/test CA (see docs/FINGERPRINTING.md), persisted
+  # in the `egress-ca` volume only so it survives a container restart
+  # without regenerating (and re-breaking trust for anything that cached
+  # it) on every `docker compose up`.
+  egress:
+    build: ./egress
+    volumes:
+      - egress-ca:/etc/cloaker/egress-ca
+    networks: [cloaker]
+
 networks:
   cloaker:
     driver: bridge
+
+volumes:
+  egress-ca:

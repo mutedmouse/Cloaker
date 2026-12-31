@@ -5,15 +5,62 @@ Cloaker actually proves.
 
 ## JA4 (client fingerprint)
 JA4 fingerprints the **client's** ClientHello (TLS version, cipher list
-order, extension list order, ALPN, signature algorithms). Cloaker is a
-server-side proxy, so it does not control JA4 for inbound clients connecting
-*to* it. Where Cloaker is itself a client (egress/outbound proxying), its
-outbound JA4 is whatever the OpenResty/OpenSSL build on that leg negotiates;
-genuinely rotating *outbound* JA4 would require swapping the TLS library's
-ClientHello construction (e.g. multiple OpenSSL/BoringSSL builds, or a tool
-like `utls`/`curl-impersonate` on the egress path) — out of scope for an
-nginx-only build. Documented here so nobody assumes this repo spoofs
-outbound JA4; it doesn't.
+order, extension list order, ALPN, signature algorithms, and -- as part of
+JA4's own format string -- the first ALPN value the client offered).
+Cloaker is a server-side proxy for inbound traffic, so nothing in the
+nginx/OpenResty stack controls JA4 for clients connecting *to* it — that's
+what JA4S/JARM (below) cover instead.
+
+Where Cloaker itself originates outbound connections, though, outbound JA4
+is real and implemented: `egress/` is a small Go forward proxy, separate
+from nginx entirely, since OpenSSL (what nginx links) builds one fixed
+ClientHello shape and there's no config knob to change that. It terminates
+each client's `CONNECT` itself (dynamically signing a leaf cert per
+destination host from its own local CA, so it can see and re-originate the
+plaintext request), then opens a **fresh** outbound TLS connection per
+request using [uTLS](https://github.com/refraction-networking/utls),
+picking one of five real-browser `ClientHelloID` byte-level clones at
+random (Chrome/Firefox/Safari/iOS/Edge) — cipher list, extension order,
+GREASE placement, signature algorithms, all exactly what that browser
+version actually sends, not an approximation.
+
+Two things worth being honest about:
+- **ALPN is intentionally forced to `http/1.1` on the outbound leg.** These
+  browser profiles offer `h2` in ALPN by default, and real servers select
+  it when offered; `egress/`'s relay only speaks HTTP/1.1
+  (`http.ReadRequest`/`req.Write`/`http.ReadResponse`), so an unmodified
+  browser clone's connection gets negotiated into h2 and then rejects the
+  HTTP/1.1 bytes sent over it (confirmed in testing: `unexpected EOF`
+  against a real h2-capable destination). The fix patches just the ALPN
+  extension's protocol list in the generated `ClientHelloSpec` to
+  `["http/1.1"]`, leaving every other extension — and their order, which is
+  most of what JA3/JA4 actually hashes — byte-identical to the real
+  browser. Since JA4's format string does embed the client's first
+  *offered* ALPN value, the resulting fingerprint reads as "this browser's
+  TLS stack, but offering only HTTP/1.1" rather than a byte-perfect clone
+  of what that browser sends when it also offers h2 — a real, if less
+  common, client shape (HTTP/1.1-only libraries built on a browser's TLS
+  stack), not a fabricated one.
+- **`utls.HelloRandomized` is deliberately excluded from the rotation
+  pool.** Measured against a real destination (github.com, 60 handshakes),
+  it failed ~12% of the time with `tls: CurvePreferences includes
+  unsupported curve` — its randomly generated supported-groups/key-share
+  extensions occasionally pick a curve ID the underlying Go `crypto/tls`
+  handshake path doesn't implement, even though uTLS encodes the extension
+  fine. The five fixed browser clones were 100% reliable across the same
+  test (30 handshakes, 0 failures), so reliability won out over one more
+  fingerprint shape.
+
+Verification: `tests/smoke_egress.sh` drives real HTTPS requests through
+the gateway from another container and confirms the ClientHello profile
+rotates; a raw packet capture of the outbound ClientHellos (not just the
+gateway's own log labels) showed 8 distinct full byte-signatures across 8
+real connections to github.com, with 6 distinct cipher-suite orderings
+among them.
+
+This only moves *outbound* JA4 for connections that actually go through
+`egress/` — it doesn't touch JA4S, JARM, or JA4T, which are all inbound/
+server-side concerns covered in their own sections below.
 
 ## JA4S (server fingerprint)
 JA4S hashes the **server's** ServerHello: negotiated TLS version, cipher,

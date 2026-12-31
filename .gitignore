@@ -4,3 +4,5 @@ tls/certs/
 *.key
 __pycache__/
 *.pyc
+egress/egress-gateway
+/egress/egress

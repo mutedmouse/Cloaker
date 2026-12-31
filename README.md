@@ -31,6 +31,7 @@ scrambled.
 | L4/TLS | Certificate identity + chain, **per connection** | `lua/cloaker/cert_pool.lua`, `scripts/rotate_certs.sh` |
 | L4/TLS | Cipher suite / extension order / ALPN (drives JA4S & JARM) | `tls/profiles/*.conf`, `stream/stream.conf` |
 | L4/TCP | TCP option order (drives JA4T), **per connection** | `tcpfp/ja4t_mangler.py` (NFQUEUE sidecar, not nginx -- see docs) |
+| Outbound TLS (egress) | Client ClientHello shape (drives outbound JA4), **per connection** | `egress/` (uTLS-based CONNECT gateway, not nginx -- see docs) |
 
 ## Critical-field integrity
 
@@ -68,6 +69,19 @@ outgoing SYN-ACK from `stream-router`'s own kernel stack -- this is what
 rotates JA4T, which lives one layer below anything nginx (stock or custom)
 can reach. See `docs/ARCHITECTURE.md`'s "Per-connection TCP fingerprint
 rotation" section for the mechanism and its safety model.
+
+`docker compose up` also starts `egress`, a forward proxy any component can
+route its own *outbound* HTTPS calls through (health pings, callbacks,
+outbound probes) to rotate the JA4 fingerprint those connections present --
+nginx's own TLS client has one fixed ClientHello shape, so this needed a
+separate component built on [uTLS](https://github.com/refraction-networking/utls)
+that re-originates each outbound handshake as a random real-browser clone
+(Chrome/Firefox/Safari/iOS/Edge) per connection. It's not published to the
+host: it's an HTTP CONNECT proxy backed by its own throwaway MITM CA, so
+exposing it externally would hand out an open proxy. See
+`tests/smoke_egress.sh` to exercise it and `docs/FINGERPRINTING.md`'s
+outbound-JA4 section for the mechanism, its one honest limitation, and why
+this doesn't touch inbound JA4S/JARM/JA4T at all.
 
 See `docs/ARCHITECTURE.md` for how the pieces fit together and
 `docs/FINGERPRINTING.md` for what each fingerprinting technique actually
