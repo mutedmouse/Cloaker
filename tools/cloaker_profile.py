@@ -226,7 +226,7 @@ def mode_probe(args, f):
     digest = set(re.findall(r'(?:src|href)="(/[^"?#]*?[-.][0-9a-f]{8,}[^"?#]*)"', html))
     for p in sorted(digest)[:200]: f.paths[p] = "digest-named asset path"
     if digest:
-        f.notes.append(("probe", "%d digest-named asset paths in the landing page (build-specific; Cloaker does not alias paths yet)" % len(digest)))
+        f.notes.append(("probe", "%d digest-named asset paths in the landing page (build-specific; Cloaker's asset_alias.lua now aliases these automatically, no declarations.json entry needed)" % len(digest)))
     ico = re.search(r'rel="(?:shortcut )?icon"[^>]*href="([^"]+)"', html)
     if ico:
         href = urllib.parse.urljoin(base + "/", ico.group(1))
