@@ -39,6 +39,84 @@ function _M.random_string(n)
   return table.concat(out)
 end
 
+-- Encode one Unicode scalar value as UTF-8 bytes. LuaJIT has no built-in
+-- utf8 library (that's a Lua 5.3+ standard lib OpenResty doesn't ship),
+-- so this is a small manual encoder covering the full scalar-value range
+-- (U+0000-U+10FFFF, i.e. everything representable in UTF-16 either
+-- directly or via a surrogate pair -- "full UTF up to UTF-16" means this
+-- range of *scalar values*, encoded here as UTF-8 since that's what
+-- actually goes out on an HTTP/HTML wire, not literal UTF-16 code units).
+function _M.utf8_encode(cp)
+  if cp < 0x80 then
+    return string.char(cp)
+  elseif cp < 0x800 then
+    return string.char(
+      0xC0 + math.floor(cp / 0x40),
+      0x80 + (cp % 0x40)
+    )
+  elseif cp < 0x10000 then
+    return string.char(
+      0xE0 + math.floor(cp / 0x1000),
+      0x80 + (math.floor(cp / 0x40) % 0x40),
+      0x80 + (cp % 0x40)
+    )
+  else
+    return string.char(
+      0xF0 + math.floor(cp / 0x40000),
+      0x80 + (math.floor(cp / 0x1000) % 0x40),
+      0x80 + (math.floor(cp / 0x40) % 0x40),
+      0x80 + (cp % 0x40)
+    )
+  end
+end
+
+-- Draw one random Unicode scalar value, excluding ranges that are never
+-- safe to emit regardless of context:
+--   - C0 controls (<U+0020) and DEL (U+007F): raw control bytes, risk of
+--     being misinterpreted by whatever parses the surrounding text (CR/LF
+--     in particular would risk header/line injection).
+--   - C1 controls (U+0080-U+009F): legacy Latin-1 control range, same
+--     class of risk, still worth excluding even though they're RTF-8
+--     encoded as 2-byte sequences here, not raw single bytes.
+--   - Surrogates (U+D800-U+DFFF): not valid Unicode scalar values on
+--     their own (UTF-16 uses them only in pairs to reach beyond
+--     U+FFFF) -- encoding one directly as "UTF-8" would produce invalid
+--     UTF-8, which is exactly the kind of self-inflicted tell this
+--     project exists to avoid, not create.
+-- `exclude`: an optional set (codepoint -> true) of additional single
+-- codepoints this particular caller can't safely use (e.g. body.lua
+-- excludes U+002D "-" so a random run can never accidentally produce the
+-- literal "--" that would terminate an HTML comment early).
+function _M.random_codepoint(exclude)
+  _M.ensure_seeded()
+  while true do
+    local cp = math.random(0x20, 0x10FFFF)
+    if cp == 0x7F then
+      -- skip DEL
+    elseif cp >= 0x80 and cp <= 0x9F then
+      -- skip C1 controls
+    elseif cp >= 0xD800 and cp <= 0xDFFF then
+      -- skip surrogates
+    elseif exclude and exclude[cp] then
+      -- skip caller-specific exclusion
+    else
+      return cp
+    end
+  end
+end
+
+-- Random string of n Unicode codepoints (not n bytes -- a single
+-- codepoint can be 1-4 UTF-8 bytes), encoded as UTF-8. See
+-- random_codepoint for what's excluded and why.
+function _M.random_unicode_string(n, exclude)
+  _M.ensure_seeded()
+  local out = {}
+  for i = 1, n do
+    out[i] = _M.utf8_encode(_M.random_codepoint(exclude))
+  end
+  return table.concat(out)
+end
+
 -- Raw random bytes (any value 0-255), for payloads where arbitrary binary
 -- content is fine -- e.g. favicon.lua's pixel data, which nothing ever
 -- parses for meaning, only hashes.

@@ -77,7 +77,11 @@ function _M.translate_outbound(headers)
       name = core.pick(entry.wire_keys)
     end
     if value_keys[lname] and value_dict then
-      local wire_value = core.random_string(24)
+      -- Full Unicode here too (see header_chaff.lua's identical note):
+      -- the token is opaque either way, but Andrew's ask was for every
+      -- chameleon method to draw from the same wide range consistently,
+      -- not just the ones where it visibly matters.
+      local wire_value = core.random_unicode_string(24)
       local ok, err = value_dict:set(wire_value, value, VALUE_TTL)
       if ok then
         value = wire_value

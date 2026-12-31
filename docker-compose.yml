@@ -24,6 +24,10 @@ services:
       # to tune the volume for a specific deployment/test:
       # - CLOAKER_BODY_CHAFF_MAX=20
       # - CLOAKER_BODY_CHAFF_BLOCK_BYTES_MAX=512
+      # Wire chunk-boundary randomization defaults (64-2048 bytes/chunk)
+      # are active out of the box -- see lua/cloaker/padding.lua:
+      # - CLOAKER_CHUNK_SIZE_MIN=64
+      # - CLOAKER_CHUNK_SIZE_MAX=2048
     depends_on: [demo-backend]
     networks: [cloaker]
 
@@ -127,6 +131,12 @@ services:
       - NET_RAW
     environment:
       - CLOAKER_JA4T_PORT=8443
+      # IP TTL randomization defaults (48-64, a safe-delivery floor plus a
+      # plausible-OS ceiling) are active out of the box -- see
+      # tcpfp/ja4t_mangler.py. Uncomment to tune for a specific
+      # deployment/test:
+      # - CLOAKER_TTL_MIN=48
+      # - CLOAKER_TTL_MAX=64
     depends_on: [stream-router]
 
   # Outbound/egress JA4 rotation: a CONNECT-terminating forward proxy that

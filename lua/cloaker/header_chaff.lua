@@ -86,7 +86,16 @@ function _M.generate_chaff()
     local name, value
     if math.random() > 0.5 then
       name = core.pick(profiles.chaff_garbage_headers)
-      value = core.random_string(12)
+      -- Full Unicode (up to U+10FFFF, UTF-8 encoded), not just ASCII --
+      -- see core.random_unicode_string. HTTP header values are
+      -- restricted by RFC 7230 S3.2.6 to visible US-ASCII plus obs-text
+      -- (raw %x80-FF); multi-byte UTF-8 is a run of bytes in that same
+      -- %x80-FF range for every continuation byte, so it's within what
+      -- the grammar already allows for a recipient tolerant of obs-text
+      -- (verified live: OpenResty/nginx pass these bytes through
+      -- untouched end to end -- see docs/ARCHITECTURE.md's chaff
+      -- section for the exact test).
+      value = core.random_unicode_string(12)
     else
       name = core.pick(profiles.chaff_legit_names)
       value = core.pick(profiles.chaff_ridiculous_values)

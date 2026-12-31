@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"testing"
+	"unicode/utf8"
 )
 
 // Resets package-level state a test might have mutated via
@@ -108,6 +109,33 @@ func TestNoTranslationsIsNoOp(t *testing.T) {
 	applyOutboundHeaderPolicy(h)
 	if got := h.Get("X-Custom"); got != "untouched" {
 		t.Fatalf("header changed with no translations declared and chaff disabled: got %q", got)
+	}
+}
+
+func TestRandomUnicodeStringIsValidAndWide(t *testing.T) {
+	sawNonASCII := false
+	for i := 0; i < 100; i++ {
+		s := randomUnicodeString(50)
+		if !utf8.ValidString(s) {
+			t.Fatalf("randomUnicodeString produced invalid UTF-8: %q", s)
+		}
+		for _, r := range s {
+			if r == utf8.RuneError {
+				t.Fatalf("randomUnicodeString produced a decode error rune in: %q", s)
+			}
+			if r < 0x20 || r == 0x7F || (r >= 0x80 && r <= 0x9F) || (r >= 0xD800 && r <= 0xDFFF) {
+				t.Fatalf("randomUnicodeString produced an excluded codepoint U+%04X", r)
+			}
+			if r > 0x7F {
+				sawNonASCII = true
+			}
+			if r > 0x10FFFF {
+				t.Fatalf("randomUnicodeString produced a codepoint beyond U+10FFFF: U+%04X", r)
+			}
+		}
+	}
+	if !sawNonASCII {
+		t.Fatalf("expected at least one non-ASCII codepoint across 100*50 draws")
 	}
 }
 

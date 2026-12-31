@@ -189,9 +189,27 @@ function _M.handle()
   -- emits in its own fixed slot regardless of Lua order anyway.
   header_chaff.apply_to_response(RESPONSE_HEADERS_SKIP_SHUFFLE)
 
-  ngx.header["Content-Length"] = #new_body
-
-  ngx.print(new_body)
+  -- Deliberately NOT setting Content-Length: for an HTTP/1.1 client this
+  -- makes nginx fall back to "Transfer-Encoding: chunked" on its own,
+  -- and each ngx.print() call below becomes its own wire chunk with its
+  -- own explicit byte-length prefix -- exactly the per-chunk boundary
+  -- padding.lua's fuzz_chunks randomizes. Content-Length itself is one
+  -- of the handful of headers nginx emits in its own fixed slot anyway
+  -- (see header_chaff.lua's module doc), so there was never a wire-order
+  -- camouflage benefit being given up here, only a byte-length
+  -- observable being removed.
+  -- ngx.flush(true) after every print is load-bearing, not decorative:
+  -- OpenResty's output filter chain coalesces consecutive ngx.print()
+  -- calls into however few TCP writes it finds efficient, so without
+  -- this, several small randomized chunks arrive on the wire merged into
+  -- one or two large ones -- discovered live (see docs/ARCHITECTURE.md),
+  -- not assumed from how the API reads. flush(true) blocks until that
+  -- specific chunk is actually on the wire, which is exactly what
+  -- "randomize the wire chunk boundaries" requires.
+  for _, chunk in ipairs(padding.fuzz_chunks(new_body)) do
+    ngx.print(chunk)
+    ngx.flush(true)
+  end
 end
 
 return _M

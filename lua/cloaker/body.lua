@@ -6,12 +6,18 @@
 -- untouched and their hash is exposed as X-Cloaker-Body-Hash so a test
 -- harness can prove camouflage never leaked into content that matters.
 -- Everything else is deliberately flooded, not just lightly jittered: a
--- random (0 to CLOAKER_BODY_CHAFF_MAX) number of chaff blocks, each a
--- random (1 to CLOAKER_BODY_CHAFF_BLOCK_BYTES_MAX) number of bytes, are
+-- random (0 to CLOAKER_BODY_CHAFF_MAX) number of chaff blocks are
 -- inserted so that both the response's byte size and its full-body hash
 -- differ on effectively every single request -- "intentionally
 -- presenting" varying size/hash as a signal in its own right, not an
--- incidental side effect of small padding.
+-- incidental side effect of small padding. HTML chaff content is full
+-- Unicode (core.random_unicode_string), not just ASCII; CLOAKER_
+-- BODY_CHAFF_BLOCK_BYTES_MAX bounds each block's *character* (codepoint)
+-- count, not literal bytes, despite the env var's name -- a single
+-- codepoint can be 1-4 UTF-8 bytes, so actual bytes per block can run up
+-- to 4x the configured bound. Kept the existing env var name rather than
+-- a breaking rename; documented here since it's the one place the name
+-- and the real behavior now diverge.
 
 local resty_sha256 = require "resty.sha256"
 local str = require "resty.string"
@@ -37,6 +43,8 @@ local function hash_critical_fields(body)
   return str.to_hex(sha:final())
 end
 
+local HYPHEN_EXCLUDE = { [0x2D] = true }
+
 local function chaff_block_max()
   return tonumber(os.getenv("CLOAKER_BODY_CHAFF_MAX")) or 20
 end
@@ -56,7 +64,12 @@ local function pad_html(body)
   local n = math.random(0, chaff_block_max())
   local block_max = chaff_block_bytes_max()
   for _ = 1, n do
-    local comment = "<!-- " .. core.random_string(math.random(1, block_max)) .. " -->"
+    -- Full Unicode content (see core.random_unicode_string), with "-"
+    -- (U+002D) excluded entirely: HTML comments are only valid up to
+    -- the first literal "--", so excluding the one character that could
+    -- ever form it makes an early-terminated comment structurally
+    -- impossible rather than merely unlikely.
+    local comment = "<!-- " .. core.random_unicode_string(math.random(1, block_max), HYPHEN_EXCLUDE) .. " -->"
     -- Insert right after <head> or <body> if present, else prepend.
     local replaced
     body, replaced = body:gsub("(<head[^>]*>)", "%1" .. comment, 1)

@@ -281,6 +281,75 @@ still parses cleanly at every size (`json.load` against three separate
 fetches). Full regression (`tests/smoke.sh`) still passes with no
 critical-field drift.
 
+## Full-Unicode randomization (`core.random_unicode_string`, `egress`'s `randomUnicodeString`)
+
+Andrew's ask: every chameleon method that generates random text should
+draw from the full range Unicode supports up through what UTF-16 can
+represent (U+0000-U+10FFFF, either directly or via a surrogate pair),
+not just ASCII -- applied consistently, not per-module. `lua/cloaker/
+init.lua` gained `utf8_encode` (a manual UTF-8 encoder, since LuaJIT has
+no built-in `utf8` library -- that's Lua 5.3+ standard library,
+unavailable in OpenResty's LuaJIT), `random_codepoint`, and
+`random_unicode_string`; `egress/header_policy.go` gained the equivalent
+`randomUnicodeCodepoint`/`randomUnicodeString` (Go's `string(rune)`
+handles UTF-8 encoding natively, so no manual encoder was needed there).
+
+Both exclude the same three ranges, for the same reasons, regardless of
+where the text ends up: C0 controls (<U+0020) and DEL (U+007F) risk being
+read as control bytes by whatever parses the surrounding text (CR/LF in
+particular risking line/header injection); C1 controls (U+0080-U+009F)
+are the same class of risk; surrogates (U+D800-U+DFFF) are never valid
+standalone Unicode scalar values on their own (UTF-16 only uses them in
+*pairs* to reach beyond U+FFFF) -- encoding one directly would produce
+invalid UTF-8, exactly the kind of self-inflicted tell this project
+exists to avoid, not create.
+
+Wired into every text-generating chaff path: `header_chaff.lua`'s
+garbage-header values, `header_translate.lua`'s minted wire tokens,
+`body.lua`'s HTML comment chaff (with `-` / U+002D additionally excluded
+there -- an HTML comment ends at its first literal `--`, so excluding the
+one character that could ever form it makes early termination
+structurally impossible rather than merely unlikely), and `egress/
+header_policy.go`'s garbage-header values and minted wire tokens on the
+outbound-gateway side. JSON body padding is deliberately *not* included:
+RFC 8259 only allows space/tab/CR/LF as "insignificant whitespace"
+between tokens, so inserting arbitrary Unicode there would break JSON
+syntax, not camouflage it -- flagged rather than silently worked around,
+since fixing it for real would mean restructuring JSON chaff into an
+actual decoy JSON field, a different (and riskier, since it changes
+response shape) change than what was asked for here.
+
+The one real protocol question worth answering before using this in
+HTTP headers at all: is a raw multi-byte UTF-8 sequence even a *valid*
+header value byte-for-byte? Checked against both runtimes' own
+validators rather than assumed: Go's vendored `httpguts.
+ValidHeaderFieldValue` (`x/net/http/httpguts`) only rejects bytes `<0x20`
+or `==0x7F` -- every UTF-8 byte this produces is either plain ASCII or
+`>=0x80`, so it passes; `egress/main.go`'s raw `req.Write(uConn)` doesn't
+even call that validator in the first place, since it isn't going
+through `http.Transport`. On the nginx side there's no equivalent
+validator to check -- confirmed live instead: `X-Cloaker-Body-Hash`
+notwithstanding, a `curl`-captured response's raw header bytes decoded
+cleanly as UTF-8 end to end, headers included.
+
+Verified live against the real stack, both sides: on nginx/Lua, repeated
+requests showed garbage chaff headers (`X-Fathom-Depth`, `X-Zqlm-Trace`,
+...) carrying real multi-byte Unicode values, confirmed byte-exact via a
+raw header dump decoded in Python; a full translation round trip with a
+Unicode-minted `X-Trace-Token` wire value (outbound mint -> echoed back
+inbound -> restored to `real-trace-abc123` at the backend) succeeded
+end to end; body HTML comments carried valid, non-"--"-containing
+Unicode content at every size. On `egress`, a real CONNECT+TLS request to
+github.com (with a temporary test-only translation, reverted before
+commit) showed the actual outbound `req.Header` carrying a Unicode-minted
+`X-Trace-Token` and Unicode chaff values, with a real `200 OK` response --
+confirmed via `TestRandomUnicodeStringIsValidAndWide` (Go unit test:
+100 draws of 50 codepoints each, checked for valid UTF-8, no excluded
+codepoints, and at least one non-ASCII codepoint actually appearing) and
+live packet-level success, not just the unit test in isolation. Full
+regression (`tests/smoke.sh`, `tests/smoke_egress.sh`) passes clean on
+both sides.
+
 ## Request flow (one connection)
 
 1. TCP SYN lands on the `stream{}` listener (`stream/stream.conf`).
@@ -337,6 +406,99 @@ through Docker's published-port path, which has its own userspace
 relay -- `docker-proxy` -- that terminates the connection itself and
 doesn't reflect what an external scanner would see) showed 6 distinct
 option orderings across 6 connections.
+
+### IP TTL randomization
+
+Same daemon, a second and independent signal: p0f-style passive OS
+fingerprinting partly relies on a connection's IP TTL sitting at a
+recognizable OS default (64 for Linux/macOS, 128 for Windows, 255 for
+some network gear) and staying constant. `randomize_ttl` in
+`ja4t_mangler.py` draws a fresh value (`CLOAKER_TTL_MIN` to
+`CLOAKER_TTL_MAX`, default 48-64) for **every** packet this daemon
+sees -- not gated to SYN-ACK the way option reordering is, since TTL is a
+general IP-layer field present on every packet, not something specific
+to the handshake.
+
+The bounds are a documented judgment call, not a measured value: Andrew's
+ask was "above the minimum necessary to respond or send" -- real-world
+public-internet paths are very rarely more than ~30-40 hops, so a floor
+of 48 leaves comfortable headroom against the packet dying in transit (an
+IP TTL reaching 0 before arrival is silently dropped with an ICMP Time
+Exceeded, not retried -- categorically worse than any fingerprinting
+exposure, so the floor errs well on the safe side). The ceiling keeps
+values inside the band real OS stacks commonly emit rather than picking
+something implausibly high that would itself read as tampering.
+
+Proven safe the same way as the option-reordering change, before being
+wired in: a standalone scapy reproduction built an IP/TCP packet with a
+real payload, randomized its TTL, forced the same recompute-and-reinject
+cycle the live daemon uses, and confirmed the payload, TCP flags, and
+sequence/ack numbers all survived byte-identical -- only the TTL changed.
+Verified live afterward on real traffic through the full stack: a
+`scapy` capture taken directly on `stream-router`'s own network namespace
+(same docker-proxy caveat as above) over 417 real packets showed all 17
+distinct TTL values in the configured 48-64 range actually present on
+the wire, and the full regression suite (`tests/smoke.sh`) still passed
+clean -- the change touches every packet, not just the handshake, so this
+was the one place correctness mattered most.
+
+### Response byte-length / chunk-boundary randomization (`lua/cloaker/padding.lua`)
+
+Two genuinely separate signals, addressed separately:
+
+- **Total response size** was already solved by `body.lua`'s chaff
+  flooding (see above) -- a bounded 0-20 extra blocks per response keeps
+  total size "above the minimum [the real content needs], below [a
+  configured] maximum," live-verified swinging 379-6174 bytes on one
+  endpoint.
+- **Wire-level HTTP chunk boundaries** are a different, narrower signal:
+  a byte-counting/timing fingerprint of the proxy's own output buffering
+  behavior, independent of how big the response is overall. This had
+  scaffolding (`padding.lua`'s `fuzz_chunks`) sitting completely unwired
+  from a much earlier pass -- never actually called from `proxy.lua`, so
+  it had no effect at all until now.
+
+Wired it in: `proxy.lua` now deliberately omits `Content-Length` (nginx
+falls back to `Transfer-Encoding: chunked` for an HTTP/1.1 client when it
+isn't set) and prints the body as a sequence of randomly-sized pieces
+(`CLOAKER_CHUNK_SIZE_MIN`/`CLOAKER_CHUNK_SIZE_MAX`, default 64-2048
+bytes) instead of one `ngx.print(new_body)` call.
+
+Two real, non-obvious bugs found live, in order, each one hiding the
+next: (1) OpenResty's output filter chain coalesces consecutive
+`ngx.print()` calls into however few TCP writes it finds efficient --
+without an explicit `ngx.flush(true)` after each one, several small
+randomized pieces arrived on the wire merged into one or two large ones,
+confirmed by a raw socket capture that parsed the actual chunked-encoding
+framing byte by byte, not by trusting curl's reassembled view. (2) Even
+with that fixed, the TLS-profile layer in front of `camouflage`
+(`profile-a/b/c`, which `proxy_pass`es to it) has `proxy_buffering on` by
+default -- nginx's normal reverse-proxy behavior reads from the upstream
+socket and re-emits its *own* chunk framing at its own internal buffer
+granularity, not a byte-for-byte passthrough of whatever boundaries the
+upstream actually wrote. Added `proxy_buffering off;` to all three TLS
+profiles' `proxy_pass` location, confirmed via the same raw-capture
+method that camouflage's own chunking is correct in isolation (a debug
+log showed exactly the expected count/sizes) before chasing this second
+layer.
+
+Honest limitation, found rather than assumed, and worth stating plainly:
+even with both fixes, the chunk boundaries a real client actually
+receives are *not* a precise, byte-for-byte reflection of what
+`fuzz_chunks` generated -- `profile-a/b/c`'s own proxy read/write
+granularity (roughly 4KB chunks observed repeatedly in captures) still
+reshapes them somewhat on the way through. What's real and verified: the
+response reliably goes out as genuinely variable-count, variable-size
+chunks (1 to 6+ chunks observed across repeated identical requests,
+sizes from ~700 bytes to full ~4KB buffer-sized pieces) instead of the
+single fixed-Content-Length response this stack always sent before --
+a meaningful reduction in this signal's stability, not the exact
+per-chunk precision `CLOAKER_CHUNK_SIZE_MIN`/`MAX` configure at the
+`camouflage` hop. Getting byte-exact client-facing control would require
+moving the actual chunking decision to whichever hop terminates the
+connection facing the real client (`profile-a/b/c` itself), a larger
+architectural change not undertaken here. Full regression
+(`tests/smoke.sh`) still passes clean with this wired in.
 
 ## Egress (outbound) camouflage
 
@@ -485,4 +647,8 @@ flat list. `CLOAKER_BODY_CHAFF_MAX` (default 20) and
 flood volume the same way; `profiles.critical_field_patterns` stays the
 tracked side and isn't env-driven, since which fields are critical is a
 property of the backend's own response shape, not a per-deployment
-toggle.
+toggle. `CLOAKER_CHUNK_SIZE_MIN`/`CLOAKER_CHUNK_SIZE_MAX` (default
+64/2048) configure `padding.lua`'s wire chunk-boundary bounds, and
+`CLOAKER_TTL_MIN`/`CLOAKER_TTL_MAX` (default 48/64) configure
+`tcpfp/ja4t_mangler.py`'s IP TTL bounds, the same floor/ceiling pattern
+as everything else here.

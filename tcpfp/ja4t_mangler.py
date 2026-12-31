@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cloaker JA4T mangler.
+"""Cloaker JA4T mangler + IP TTL randomization.
 
 JA4T fingerprints a TCP SYN-ACK's window size, option list (by kind, in
 wire order), MSS, and window scale. None of that is under nginx's control
@@ -8,6 +8,11 @@ process is even scheduled to accept() the connection. So this isn't a
 patch to nginx; it's a small NFQUEUE-based daemon that intercepts each
 outgoing SYN-ACK on the real TCP stack's own egress path and rewrites it
 *after* the kernel has already built a fully correct one.
+
+This daemon also randomizes the IP TTL on every outgoing packet it sees
+(not just SYN-ACK) -- a passive OS-fingerprinting signal (p0f-style) at
+the IP layer, separate from and alongside JA4T. See "TTL randomization"
+below for its own safety model.
 
 Safety model -- this is the part worth reading before changing anything:
   - We only ever REORDER the TCP options the kernel already chose, and
@@ -21,9 +26,9 @@ Safety model -- this is the part worth reading before changing anything:
     wire. Reordering has no such consequence: TCP options are a set, not
     a sequence with protocol meaning attached to position, so permuting
     them is purely cosmetic -- but it's exactly what JA4T hashes over.
-  - Only SYN-ACK packets (flags == "SA") are touched. Every other packet
-    on the connection (the handshake's final ACK, all data, FIN/RST) is
-    passed through completely untouched.
+  - Only SYN-ACK packets (flags == "SA") have their TCP options touched.
+    Every other packet on the connection (the handshake's final ACK, all
+    data, FIN/RST) has its options passed through completely untouched.
   - If anything about a packet looks unexpected (parse failure, no TCP
     options to reorder, truncated payload), we accept it unmodified
     rather than risk sending a malformed segment. Camouflage must never
@@ -33,6 +38,25 @@ Verified (see PR discussion / commit message): a full TCP handshake plus
 bidirectional data transfer over a mutated SYN-ACK completes successfully
 end-to-end -- this was proven against a real local handshake before being
 wired into the stack.
+
+TTL randomization -- its own safety model:
+  - Applies to every packet this daemon sees (all TCP traffic on the
+    mangled port's egress), independent of the SYN-ACK-only option
+    reordering above -- TTL is a general IP-layer field present on every
+    packet, not something specific to the handshake.
+  - The floor (CLOAKER_TTL_MIN, default 48) and ceiling (CLOAKER_TTL_MAX,
+    default 64) are deliberately a judgment call, not a measured value:
+    real-world public-internet paths are very rarely more than ~30-40
+    hops, so a floor of 48 leaves comfortable headroom against the packet
+    dying in transit (an IP TTL that reaches 0 before arrival is silently
+    dropped with an ICMP Time Exceeded back to us, not retried -- that
+    failure mode is categorically worse than any fingerprinting
+    exposure, so the floor errs well on the safe side). The ceiling
+    keeps values inside the band real OS stacks commonly emit (Linux
+    defaults to 64) rather than picking something implausibly high that
+    would itself read as tampering. Both bounds are deployment-tunable
+    since the right floor depends on how far this deployment's real
+    clients actually are, which this code has no way to know in general.
 """
 
 import logging
@@ -51,6 +75,8 @@ logging.basicConfig(
 log = logging.getLogger("ja4t-mangler")
 
 QUEUE_NUM = int(os.environ.get("CLOAKER_JA4T_QUEUE_NUM", "0"))
+TTL_MIN = int(os.environ.get("CLOAKER_TTL_MIN", "48"))
+TTL_MAX = int(os.environ.get("CLOAKER_TTL_MAX", "64"))
 
 stats = {"seen": 0, "mutated": 0, "errors": 0}
 
@@ -71,6 +97,17 @@ def reorder_options(tcp_layer):
     return True
 
 
+def randomize_ttl(ip_pkt):
+    """Pick a new random TTL for this packet. Always "changes" something
+    (even redrawing the same value is indistinguishable from not having
+    mutated it), so this always reports True -- unlike reorder_options,
+    there's no meaningful "nothing to change" case for a field every IP
+    packet always has.
+    """
+    ip_pkt.ttl = random.randint(TTL_MIN, TTL_MAX)
+    return True
+
+
 def handle_packet(pkt):
     stats["seen"] += 1
     try:
@@ -83,24 +120,30 @@ def handle_packet(pkt):
 
         tcp_layer = ip_pkt[TCP]
 
-        # "SA" == SYN+ACK only. Anything else (plain SYN, the handshake's
-        # closing ACK, data, FIN, RST) is left completely alone.
-        if tcp_layer.flags != "SA":
-            pkt.accept()
-            return
+        # TTL randomization applies to every packet this daemon sees --
+        # it's a general IP-layer field, not something specific to the
+        # TCP handshake the way JA4T's option order is. TCP option
+        # reordering stays SA-only: "SA" == SYN+ACK only. Anything else
+        # (plain SYN, the handshake's closing ACK, data, FIN, RST) never
+        # has its *options* touched, only its TTL.
+        ttl_changed = randomize_ttl(ip_pkt)
+        options_changed = False
+        if tcp_layer.flags == "SA":
+            options_changed = reorder_options(tcp_layer)
 
-        changed = reorder_options(tcp_layer)
-        if not changed:
+        if not ttl_changed and not options_changed:
             pkt.accept()
             return
 
         # Clear the fields scapy needs to recompute (header length changes
         # if padding needs differ after reordering; checksums always need
-        # recomputing after any payload change) and force a full
+        # recomputing after any payload change, TTL included -- it's
+        # covered by the IP header checksum) and force a full
         # re-serialize + re-parse as a sanity check before injecting.
         del ip_pkt.len
         del ip_pkt.chksum
-        del tcp_layer.dataofs
+        if options_changed:
+            del tcp_layer.dataofs
         del tcp_layer.chksum
 
         mutated = IP(bytes(ip_pkt))

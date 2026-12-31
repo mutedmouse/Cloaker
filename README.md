@@ -29,10 +29,11 @@ scrambled.
 | L7 response | `<title>` text | `lua/cloaker/title.lua` |
 | L7 response | Body chaff flooding -- size + hash vary every request (critical fields tracked, never touched) | `lua/cloaker/body.lua` |
 | L7 request (egress/upstream) | `User-Agent` | `lua/cloaker/useragent.lua` |
-| L7 | Response byte-length jitter / chunk fuzzing | `lua/cloaker/padding.lua` |
+| L7 | Response wire chunk-boundary randomization (count/size vary per request) | `lua/cloaker/padding.lua` |
 | L4/TLS | Certificate identity + chain, **per connection**, continuously-churning pool | `lua/cloaker/cert_pool.lua`, `certgen/` |
 | L4/TLS | Cipher suite / extension order / ALPN (drives JA4S & JARM) | `tls/profiles/*.conf`, `stream/stream.conf` |
 | L4/TCP | TCP option order (drives JA4T), **per connection** | `tcpfp/ja4t_mangler.py` (NFQUEUE sidecar, not nginx -- see docs) |
+| L4/IP | TTL, **per packet**, within a safe-delivery floor | `tcpfp/ja4t_mangler.py` (same sidecar) |
 | Outbound TLS (egress) | Client ClientHello shape (drives outbound JA4), **per connection** | `egress/` (uTLS-based CONNECT gateway, not nginx -- see docs) |
 | Outbound request + response (egress) | Tracked-header integrity, chaff, header key/value translation | `egress/header_policy.go` |
 

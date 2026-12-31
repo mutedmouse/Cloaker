@@ -58,13 +58,41 @@ var chaffRidiculousValues = []string{
 
 const chaffNameBytes = 12
 
-func randomChaffString(n int) string {
-	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-	out := make([]byte, n)
-	for i := range out {
-		out[i] = alphabet[rand.Intn(len(alphabet))]
+// randomUnicodeCodepoint draws one random Unicode scalar value, excluding
+// the same ranges as lua/cloaker/init.lua's random_codepoint and for the
+// same reasons: C0 controls (<U+0020) and DEL (U+007F) risk being
+// misread as control bytes by whatever parses the surrounding text; C1
+// controls (U+0080-U+009F) are the same class of risk; surrogates
+// (U+D800-U+DFFF) aren't valid standalone Unicode scalar values (UTF-16
+// only uses them in pairs to reach beyond U+FFFF) and Go's string(rune)
+// would silently substitute U+FFFD for one, which isn't "full Unicode
+// support," it's a silent failure dressed up as one.
+func randomUnicodeCodepoint() rune {
+	for {
+		cp := rune(rand.Intn(0x10FFFF-0x20+1) + 0x20)
+		if cp == 0x7F || (cp >= 0x80 && cp <= 0x9F) || (cp >= 0xD800 && cp <= 0xDFFF) {
+			continue
+		}
+		return cp
 	}
-	return string(out)
+}
+
+// randomUnicodeString returns a string of n Unicode codepoints (not n
+// bytes -- Go encodes each rune as 1-4 UTF-8 bytes via string(rune)),
+// drawn from the full scalar-value range up to what UTF-16 can represent
+// via a surrogate pair (U+10FFFF) -- "full Unicode up to UTF-16," same
+// as the Lua side's core.random_unicode_string. Go's own HTTP header
+// value validator (httpguts.ValidHeaderFieldValue) only rejects bytes
+// <0x20 or ==0x7F; every UTF-8 byte this produces is either plain ASCII
+// or >=0x80, so it's accepted -- confirmed against the vendored stdlib
+// source, not assumed, and confirmed again live (see
+// docs/ARCHITECTURE.md).
+func randomUnicodeString(n int) string {
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		b.WriteRune(randomUnicodeCodepoint())
+	}
+	return b.String()
 }
 
 type headerPair struct {
@@ -112,7 +140,7 @@ func generateChaff(tracked map[string]bool, max int) []headerPair {
 		var name, value string
 		if rand.Float64() > 0.5 {
 			name = chaffGarbageHeaders[rand.Intn(len(chaffGarbageHeaders))]
-			value = randomChaffString(chaffNameBytes)
+			value = randomUnicodeString(chaffNameBytes)
 		} else {
 			name = chaffLegitNames[rand.Intn(len(chaffLegitNames))]
 			value = chaffRidiculousValues[rand.Intn(len(chaffRidiculousValues))]
@@ -224,7 +252,7 @@ func translateOutbound(headers []headerPair) []headerPair {
 			name = entry.wireKeys[rand.Intn(len(entry.wireKeys))]
 		}
 		if valueKeys[lname] {
-			wireValue := randomChaffString(24)
+			wireValue := randomUnicodeString(24)
 			sharedValueStore.put(wireValue, value)
 			value = wireValue
 		}
