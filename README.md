@@ -80,3 +80,10 @@ tools/           app profiler                     tests/      unit, smoke and li
 Verified against local stand-in servers and the bundled demo app, with packet
 captures where a claim is about the wire; not against third-party sites. See
 `docs/LIMITATIONS.md` before relying on any single control.
+
+## License
+
+Source-available, not open source: the Source-Available Non-Commercial + No
+Capture License (NC-MITNC-1.1) in `LICENSE`. Free for FOSS projects and
+non-commercial research; commercial use, closed-source use and AI/ML use need
+a separate written license from the copyright holder.

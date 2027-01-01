@@ -1,0 +1,67 @@
+Source-Available Non-Commercial + No Capture License (NC-MITNC-1.1)
+Copyright (c) 2026 Andrew Quill
+1. PERMITTED USES (FOSS & NON-COMMERCIAL RESEARCH)
+Subject to all conditions, restrictions, and exclusions in this License,
+permission is hereby granted, free of charge, to any non-Excluded Person
+obtaining a copy of this software, weights, data, and associated documentation
+files (the "Covered Artifact"), to use, copy, modify, merge, publish, and
+distribute the Covered Artifact SOLELY for:
+(a) Free and Open Source Software (FOSS) projects, provided that the entire
+derivative work is distributed publicly under an OSI-approved Open Source
+License (or this License) with complete, corresponding source code; and
+(b) Non-commercial academic, educational, or independent research not intended
+for or directed toward commercial advantage or monetary compensation.
+2. PROHIBITED USES (COMMERCIAL, CLOSED-SOURCE, & AI PIPELINES)
+Without a separate, prior written commercial license agreement executed by
+the Copyright Holder, you are strictly prohibited from using, copying,
+modifying, or distributing the Covered Artifact, or any Derivative Work
+thereof, for:
+(a) Commercial Use: Any use intended for or directed toward commercial
+advantage, business operations, paid or ad-supported SaaS/hosted services,
+or monetary compensation;
+(b) Closed-Source Applications: Incorporating the Covered Artifact into any
+proprietary, closed-source, or source-withheld software or service; or
+(c) AI Training, Inference, & Enhancement: Using the Covered Artifact, in
+whole or in part, for AI/ML model training, fine-tuning, distillation,
+synthetic data generation, dataset creation, retrieval-augmented generation
+(RAG), embeddings, automated evaluation/benchmarking, model enhancement, or
+live AI inference pipelines (whether commercial or non-commercial).
+3. EXCLUDED CONTROLLED GROUPS ("NO CAPTURE" — MITNC-1.1)
+Notwithstanding Section 1, no rights whatsoever (including any right to view,
+copy, scrape, crawl, index, or evaluate) are granted to any Excluded Party, and
+all text and data mining (TDM) rights are expressly reserved (including under
+EU Directive 2019/790 Art. 4(3)).
+"Excluded Party" means:
+(a) Any person, organization, or Controlled Group that trains (or commissions
+training of) general-purpose or foundation AI models on publicly available
+third-party works while simultaneously:
+(i)  Imposing asymmetric research restrictions that block or degrade
+lawful scientific, software, security, or AI/ML study on its public
+models while maintaining unrestricted internal or privileged models; or
+(ii) Gating frontier models or top capability tiers exclusively to invited,
+vetted, state-selected, or privileged partners without equal public
+access on fair terms;
+(b) Officers, employees, contractors, or automated agents/crawlers acting on
+behalf of any party in (a); and
+(c) Any third-party cloud distributor, marketplace, or hosting intermediary,
+solely while and to the extent it hosts, operates, evaluates, distributes,
+or supplies data for a model or service meeting the criteria in (a).
+Safe Harbors & Cure: Clause 3(a) does not exclude entities solely for maintaining
+narrow safeguards against malware or biological weapons, or entities that
+release the unrestricted model's weights publicly. An Excluded Party regains
+eligibility only after thirty (30) consecutive days of publicly verifiable
+cessation of the disqualifying conduct.
+4. PROPAGATION & TERMINATION
+The above copyright notice, this permission notice, and all restrictions in
+Sections 1, 2, and 3 must be included in all copies, mirrors, forks, or
+substantial portions of the Covered Artifact. Any attempt to sublicense or
+distribute the Covered Artifact under terms that strip these restrictions
+automatically terminates your rights under this License.
+5. DISCLAIMER OF WARRANTY
+THE COVERED ARTIFACT IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
+OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE COVERED ARTIFACT OR THE USE OR
+OTHER DEALINGS IN THE COVERED ARTIFACT.
