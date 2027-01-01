@@ -14,7 +14,7 @@ RUN apt-get update \
 RUN pip install --no-cache-dir --break-system-packages NetfilterQueue scapy
 
 WORKDIR /app
-COPY ja4t_mangler.py entrypoint.sh ./
-RUN chmod +x entrypoint.sh
+COPY ja4t_mangler.py tcp_shape.py entrypoint.sh tcp_shape_entrypoint.sh ./
+RUN chmod +x entrypoint.sh tcp_shape_entrypoint.sh
 
 ENTRYPOINT ["./entrypoint.sh"]

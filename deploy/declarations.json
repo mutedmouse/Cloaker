@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "known_clients": [
+    { "all": [
+      { "header": "X-Org-Key", "equals": "CHANGE-ME" },
+      { "header": "X-Nonce", "present": true }
+    ] }
+  ]
+}

@@ -90,6 +90,8 @@ exposing it externally would hand out an open proxy. See
 outbound-JA4 section for the mechanism, its one honest limitation, and why
 this doesn't touch inbound JA4S/JARM/JA4T at all.
 
+To run it in front of your own application see `docs/DEPLOYMENT.md` and `deploy/`.
+
 See `docs/ARCHITECTURE.md` for how the pieces fit together and
 `docs/FINGERPRINTING.md` for what each fingerprinting technique actually
 measures, what Cloaker can and can't move, and how to validate your
