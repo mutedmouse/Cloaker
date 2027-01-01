@@ -688,6 +688,9 @@ architectural change not undertaken here. Full regression
 
 ## Egress (outbound) camouflage
 
+> Using it, the full list of rotated fields (User-Agent, TTL, window, OS
+> profiles) and what is not covered: see `docs/EGRESS.md`.
+
 When Cloaker proxies *outbound* calls Cloaker's `useragent.lua` runs in
 `proxy_set_header` context against `upstream.conf` to rotate the
 `User-Agent` (and, optionally, `Accept-Language`/`Accept-Encoding` order)

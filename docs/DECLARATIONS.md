@@ -84,51 +84,11 @@ CA, same as any other outbound TLS-inspecting proxy:
 
 **A command-line client such as wget or curl** works the same way:
 `https_proxy=http://egress:8888 wget --ca-certificate=egress-ca.crt URL`.
-What the destination then sees instead of the tool:
-
-* `User-Agent` is replaced with a browser string that matches the
-  ClientHello the gateway chose for that connection (a Chrome 133 hello
-  claims Chrome 133, a Firefox 65 hello claims Firefox 65). It stays as
-  the client sent it when the manifest pins `user_agent`, declares
-  `User-Agent` passthrough for that host, or `CLOAKER_EGRESS_UA=keep`.
-* The proxy-hop headers (`Proxy-Connection`, `Proxy-Authorization`) are
-  removed, and the remaining header lines go out in a random order, for
-  plain `http://` URLs as well as HTTPS.
-* Headers you declare for the host (an API key, your own client marker)
-  arrive unchanged.
-* The TCP SYN itself is varied per connection, set before `connect()`
-  so nothing changes mid-handshake: the initial TTL is 64 or 128 minus up
-  to 7 hops (`CLOAKER_EGRESS_TTL=keep` to leave the kernel's value, or a
-  number to pin it), and the advertised window and window-scale come from
-  a randomized receive buffer (observed windows 11680, 23360, 48180,
-  65535 with scale 0 to 7; `CLOAKER_EGRESS_WINDOW=keep` to disable). The
-  buffer is raised to 4 MB once connected so downloads are not throttled
-  by the small startup value, which is not benchmarked on a high-latency
-  link. TCP option *order* stays the kernel's (Linux) unless you turn on
-  the OS profiles below.
-* **OS profiles (opt-in).** A Windows UA on a Linux-ordered SYN is a
-  contradiction a passive fingerprinter can spot. With
-  `CLOAKER_EGRESS_OSPROFILE=on` and the `tcp-shape` sidecar
-  (`docker compose --profile osprofile up`), each outbound connection
-  presents one OS end to end: the gateway picks windows, macos or linux
-  (constrained by the browser the ClientHello claims: Safari and iOS are
-  always macos), then the UA platform, the initial TTL (128 for Windows,
-  64 otherwise, minus up to 7) and the SYN option layout all agree:
-  Windows `MSS, NOP, WS, NOP, NOP, SACK`; macOS `MSS, NOP, WS, NOP, NOP,
-  TS, SACK, EOL`; Linux is the kernel's own `MSS, SACK, TS, NOP, WS`. The
-  gateway tells the sidecar which layout by setting a DSCP code on the
-  socket before `connect()`; the sidecar (`tcpfp/tcp_shape.py`, an NFQUEUE
-  daemon in egress's network namespace) rewrites the SYN and clears the
-  code, so it never reaches the wire. Option *values* are never changed;
-  the only removal is the timestamp option for the Windows layout, which is
-  safe because timestamps are only used if the peer echoes them. Leave the
-  profiles off unless the sidecar is running, or the DSCP code leaks.
-  Residual differences: window-scale and window come from the kernel's
-  receive buffer (scale 7, window 65535 here), not a real Windows 8 or
-  macOS 6, and the MSS is whatever the path gives.
-* Still tool-shaped: `Accept: */*` and `Accept-Encoding: identity` are
-  left alone, because changing the encoding would break clients that
-  cannot decode it.
+The User-Agent, proxy-hop headers, header order, TTL, window and (opt-in)
+the SYN's TCP option layout are all rotated or made consistent per
+connection; your declared headers pass through. See `docs/EGRESS.md` for
+the full table, the OS-profile mode and its sidecar, and what is not
+covered.
 
 Verified live (container-to-container, real external hosts, temporary
 debug logging reverted before commit): a passthrough header declared for

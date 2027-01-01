@@ -85,10 +85,13 @@ separate component built on [uTLS](https://github.com/refraction-networking/utls
 that re-originates each outbound handshake as a random real-browser clone
 (Chrome/Firefox/Safari/iOS/Edge) per connection. It's not published to the
 host: it's an HTTP CONNECT proxy backed by its own throwaway MITM CA, so
-exposing it externally would hand out an open proxy. See
-`tests/smoke_egress.sh` to exercise it and `docs/FINGERPRINTING.md`'s
-outbound-JA4 section for the mechanism, its one honest limitation, and why
-this doesn't touch inbound JA4S/JARM/JA4T at all.
+exposing it externally would hand out an open proxy. It also masks a tool
+client (wget, curl, a script) pointed at it: User-Agent, headers, TTL and
+SYN window rotate per connection, and an opt-in OS-profile mode makes the
+User-Agent, TTL and TCP option layout agree. See `docs/EGRESS.md` for how to
+use it, `tests/smoke_egress.sh` to exercise it, and `docs/FINGERPRINTING.md`'s
+outbound-JA4 section for the TLS mechanism and why this doesn't touch inbound
+JA4S/JARM/JA4T at all.
 
 To run it in front of your own application see `docs/DEPLOYMENT.md` and `deploy/`.
 
