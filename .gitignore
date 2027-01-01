@@ -1,0 +1,14 @@
+.env
+tls/certs/
+*.pem
+*.key
+__pycache__/
+*.pyc
+egress/egress-gateway
+/egress/egress
+# Build-environment CA bundle (see docker/openresty-h2-patched/Dockerfile): the
+# tracked file is an empty placeholder. If you fill it in to build behind a
+# TLS-intercepting proxy, do not commit it.
+docker/openresty-h2-patched/sandbox-ca-bundle.crt
+gateway/state/*
+!gateway/state/.gitkeep

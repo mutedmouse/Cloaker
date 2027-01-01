@@ -1,0 +1,68 @@
+# Deployment stack: Cloaker in front of YOUR application (docs/DEPLOYMENT.md).
+#
+#   cd deploy && cp .env.example .env && $EDITOR .env upstream.conf declarations.json
+#   docker compose up -d --build
+#
+# Same services and images as the repo's demo compose file (extended from
+# it, so there is one definition of each), minus the demo backend and
+# test-only parts, with the decoy landing on and your upstream, manifest
+# and public port wired in.
+services:
+  camouflage:
+    extends: {file: ../docker-compose.yml, service: camouflage}
+    depends_on: !reset []
+    volumes:
+      - ./upstream.conf:/etc/cloaker/upstream.conf:ro
+      - ./declarations.json:/etc/cloaker/declarations.json:ro
+    environment:
+      - CLOAKER_DECOY_LANDING=1
+      - CLOAKER_DECLARATIONS_FILE=/etc/cloaker/declarations.json
+      - CLOAKER_MAX_BODY=${CLOAKER_MAX_BODY:-100m}
+      - CLOAKER_ADMIN_TOKEN=${CLOAKER_ADMIN_TOKEN:-}
+    restart: unless-stopped
+
+  certgen:
+    extends: {file: ../docker-compose.yml, service: certgen}
+    volumes:
+      - ../tls/certs:/etc/cloaker/certs
+    restart: unless-stopped
+
+  profile-a:
+    extends: {file: ../docker-compose.yml, service: profile-a}
+    depends_on:
+      camouflage: {condition: service_started}
+      certgen: {condition: service_healthy}
+    restart: unless-stopped
+
+  profile-b:
+    extends: {file: ../docker-compose.yml, service: profile-b}
+    depends_on:
+      camouflage: {condition: service_started}
+      certgen: {condition: service_healthy}
+    restart: unless-stopped
+
+  profile-c:
+    extends: {file: ../docker-compose.yml, service: profile-c}
+    depends_on:
+      camouflage: {condition: service_started}
+      certgen: {condition: service_healthy}
+    restart: unless-stopped
+
+  stream-router:
+    extends: {file: ../docker-compose.yml, service: stream-router}
+    depends_on: [profile-a, profile-b, profile-c]
+    ports: !override
+      - "${CLOAKER_PUBLIC_PORT:-8443}:8443"
+    restart: unless-stopped
+
+  # Optional, needs a Linux host that allows NET_ADMIN: per-connection TCP
+  # option-order (JA4T) and TTL rotation. `docker compose --profile ja4t up`.
+  ja4t-mangler:
+    extends: {file: ../docker-compose.yml, service: ja4t-mangler}
+    profiles: [ja4t]
+    depends_on: [stream-router]
+    restart: unless-stopped
+
+networks:
+  cloaker:
+    driver: bridge
