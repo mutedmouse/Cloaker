@@ -113,3 +113,6 @@ usage:
 
 1. Open a Commercial License Inquiry issue directly in this repository, or
 2. Email mutedmouse@gmail.com using the format in `COMMERCIAL_INQUIRY.md`.
+
+Third-party code vendored under `egress/vendor/` (Go dependencies such as uTLS)
+keeps its own licenses; see the license files inside each module directory.
