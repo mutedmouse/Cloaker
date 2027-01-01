@@ -50,19 +50,14 @@ See `docs/EGRESS.md`.
 
 ## Documentation
 
-| Read | For |
+| Section | Read |
 |---|---|
-| `docs/DEPLOYMENT.md` | Running it in front of your app |
-| `docs/DECLARATIONS.md` | Telling Cloaker what must never change; known clients |
-| `docs/DECOY_LANDING.md` | The decoy gate and personas |
-| `docs/EGRESS.md` | Outbound gateway, TTL/window, OS profiles |
-| `docs/GATEWAY.md` | Secret-path SSH bridge |
-| `docs/CONFIGURATION.md` | Every environment variable |
-| `docs/FINGERPRINTING.md` | What each fingerprint measures, what can and cannot be moved |
-| `docs/ARCHITECTURE.md` | How the pieces fit, with design notes |
-| `docs/PROFILER.md`, `docs/APP_TELLS.md` | Profiling an app and masking framework tells |
-| `docs/LIMITATIONS.md` | What is not covered and how far it was verified |
-| `tests/README.md` | Running the tests |
+| Architecture | `docs/OVERVIEW.md`, `docs/ARCHITECTURE.md`, `docs/FINGERPRINTING.md`, `docs/LIMITATIONS.md` |
+| Installation | `docs/INSTALLATION.md`, `docs/DEPLOYMENT.md` |
+| Configuration | `docs/CONFIGURATION.md`, `docs/DECLARATIONS.md`, `docs/DECOY_LANDING.md`, `docs/APP_TELLS.md`, `docs/PROFILER.md` |
+| Examples | `docs/EXAMPLES.md` |
+| Outbound and non-HTTP | `docs/EGRESS.md`, `docs/GATEWAY.md` |
+| Tests | `tests/README.md` |
 
 ## Repository layout
 

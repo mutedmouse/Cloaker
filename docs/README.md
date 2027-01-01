@@ -1,12 +1,14 @@
 # Cloaker documentation
 
-Start with the top-level `README.md`, then:
+Start with the top-level `README.md`.
 
-- **Run it:** `DEPLOYMENT.md` (your app), `CONFIGURATION.md` (every setting).
-- **Tell it about your app:** `DECLARATIONS.md`, `DECOY_LANDING.md`,
-  `PROFILER.md`, `APP_TELLS.md`.
-- **Outbound and non-HTTP:** `EGRESS.md`, `GATEWAY.md`.
-- **How it works and where it stops:** `FINGERPRINTING.md`,
-  `ARCHITECTURE.md`, `LIMITATIONS.md`.
-- **Pictures:** `images/architecture.png`, `images/randomized-fields.png`.
-- **History:** `../history/` holds the audit report that drove several fixes.
+| Section | Read |
+|---|---|
+| **Architecture** | `OVERVIEW.md` (components and request path), `ARCHITECTURE.md` (design notes per module), `FINGERPRINTING.md` (what each fingerprint measures), `LIMITATIONS.md` |
+| **Installation** | `INSTALLATION.md` (demo, deploy stack, optional sidecars, tests), `DEPLOYMENT.md` (in front of your app, verification checklist) |
+| **Configuration** | `CONFIGURATION.md` (every environment variable), `DECLARATIONS.md` (the manifest), `DECOY_LANDING.md`, `APP_TELLS.md`, `PROFILER.md` |
+| **Examples** | `EXAMPLES.md` (copy-paste scenarios) |
+| **Outbound and non-HTTP** | `EGRESS.md`, `GATEWAY.md` |
+
+Pictures: `images/architecture.png`, `images/randomized-fields.png`.
+The audit report that drove several fixes is in `../history/`.

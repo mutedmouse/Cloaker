@@ -5,15 +5,13 @@ operator already knows about is reachable only as a data client on one
 designated, secret URI path of that same landing. Operator-owned services
 only.
 
-**What "the landing" is today (read this first):** Cloaker has no generated
-decoy-landing-page layer. `/` and every non-matching path are proxied to
-whatever backend is configured (`upstream backend` in `nginx/nginx.conf`),
-with the usual camouflage applied (headers, body/title/meta chaff, padding,
-TLS fronts). So wherever this document says "the decoy" or "the normal
-path", it means *the camouflaged real application*, not a separately
-generated fake site. A randomized, fully generated decoy page as the
-default return is a separate piece of work that does not exist yet; the
-tunnel would sit behind it unchanged once it does.
+**The landing.** Unrecognized requests get the generated decoy page when
+`CLOAKER_DECOY_LANDING` is on (`docs/DECOY_LANDING.md`); with it off, `/` and
+every non-matching path are proxied to the configured backend with the usual
+camouflage. Wherever this document says "the decoy" or "the normal path" it
+means whichever of those is active. The tunnel path is handled by the TLS
+profiles before the decoy layer sees the request, so it is a separate mechanism
+from `known_clients`.
 
 ## How it works
 1. `gateway/gen.sh gateway/state <bridge host:port>` writes a random secret
