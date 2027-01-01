@@ -1,0 +1,42 @@
+name: Commercial / Proprietary License Inquiry
+description: Request written authorization for commercial, closed-source, or AI pipeline usage.
+title: "[Commercial License] "
+labels: ["licensing", "commercial-inquiry"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This project is governed by **NC-MITNC-1.1**. Please provide the details below to request a commercial, closed-source, or AI usage agreement. (If you prefer not to post publicly, email `mutedmouse@gmail.com` using `COMMERCIAL_INQUIRY.md`.)
+  - type: input
+    id: organization
+    attributes:
+      label: Company / Legal Entity Name
+      placeholder: e.g., Acme Corp
+    validations:
+      required: true
+  - type: input
+    id: contact
+    attributes:
+      label: Contact Email & Role
+      placeholder: e.g., jane@acme.com (VP of Engineering)
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Intended Scope of Use
+      options:
+        - label: Internal business operations
+        - label: Commercial or closed-source product integration
+        - label: Hosted service / SaaS offering
+        - label: AI/ML training, fine-tuning, or distillation
+        - label: Live AI inference, RAG, or embedding pipeline
+    validations:
+      required: true
+  - type: textarea
+    id: architecture
+    attributes:
+      label: Architecture, Scale & Timeline
+      description: Describe how you plan to integrate the project, estimated user/compute scale, and whether you will redistribute derivative works.
+    validations:
+      required: true
