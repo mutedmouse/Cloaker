@@ -117,4 +117,4 @@ To request written authorization for commercial, closed-source, or AI pipeline
 usage:
 
 1. Open a Commercial License Inquiry issue directly in this repository, or
-2. Contact the copyright holder, Andrew Quill (GitHub: [mutedmouse](https://github.com/mutedmouse)).
+2. Email mutedmouse@gmail.com using the format in `COMMERCIAL_INQUIRY.md`.
