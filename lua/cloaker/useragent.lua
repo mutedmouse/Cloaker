@@ -17,7 +17,7 @@
 -- declared pools, so every generated string stays internally consistent
 -- with a real UA some real browser actually sends.
 --
--- Andrew's follow-up ask was for something "genuinely pattern evasive":
+-- The follow-up ask was for something "genuinely pattern evasive":
 -- expand family/platform coverage to cover essentially every current
 -- real browser/OS combination, then mix in two further things no amount
 -- of realistic-range generation alone provides:

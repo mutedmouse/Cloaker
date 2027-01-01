@@ -35,5 +35,5 @@ tools/cloaker_profile.py --merge scan ./app-source
 tools/cloaker_profile.py --merge capture http://app.internal --seconds 120   # then use the app via :8899
 ```
 
-Authenticated pages: Andrew's rule is that once a user is fully authenticated the surface no longer matters, so `probe` only covers what a stranger sees; `capture` covers the rest for dependencies only (what must pass), not for masking.
+Authenticated pages: The rule is that once a user is fully authenticated the surface no longer matters, so `probe` only covers what a stranger sees; `capture` covers the rest for dependencies only (what must pass), not for masking.
 The generated scan is heuristic (regex, not a parser): review the output; it errs towards "pass through" (never breaks the app) over "mask".

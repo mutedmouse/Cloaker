@@ -2,7 +2,7 @@
 
 Until this existed, Cloaker's default landing always proxied straight to
 the real backend -- fully camouflaged, but still the real application,
-for anyone who found it. Andrew's requirement: the default landing
+for anyone who found it. The requirement: the default landing
 should be "an infinitely variable state [always a web server but never
 presenting the same system] -- the only thing that passes through are
 known shape and formatted communications which are already known to
@@ -117,4 +117,4 @@ normal case-insensitive table.
   is, structurally, one more "known shape" rule -- it isn't wired
   through this mechanism, and this PR doesn't touch `gateway/` or
   `tls/profiles/*.conf` to make that happen. Adopting it is a decision
-  for that thread/Andrew, not done here.
+  for a later change, not done here.

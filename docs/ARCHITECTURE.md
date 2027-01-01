@@ -71,7 +71,7 @@ cheap, which is what makes this a live pool instead of a batch job) and
 keeps each profile's pool directory (`tls/certs/<profile>/pool/NNN/`)
 topped up to `CLOAKER_CERT_POOL_SIZE` (default 2000).
 
-Retirement is use-count-based, not time-based, per Andrew's "conference
+Retirement is use-count-based, not time-based, per the design's "conference
 that can only fit N people -- every time one leaves, another is let in"
 framing: `cert_pool.lua` tracks per-slot use counts in a
 `lua_shared_dict` (`ngx.shared.cloaker_cert_usage`), which is shared
@@ -85,7 +85,7 @@ Hiring is event-driven, not polled: the instant a worker retires a slot,
 it fires an async `POST /hire?profile=X&slot=N` at a small internal HTTP
 endpoint `certgen` exposes (`certgen:8090`, `expose:`-only -- never
 reachable from the host), which mints the replacement right away.
-"cert-retire == queue cert-hire," in Andrew's framing -- retirement is
+"cert-retire == queue cert-hire," in the design's terms -- retirement is
 the event that drives hiring, not something a separate poller discovers
 later. `certgen` is still deliberately stateless (it never tracks usage
 itself), and its background tick (`CLOAKER_CERT_TICK`, default 30s) still
@@ -197,7 +197,7 @@ backend behind Cloaker can nominate a header whose real name and/or
 value should *never* appear in that real form on the wire at all --
 neither dropped, nor randomized into noise, but translated to something
 else entirely and translated back, round-trip, so the real application
-on both ends never has to know the wire form exists (Andrew's framing:
+on both ends never has to know the wire form exists (the design's framing:
 "a tower of Babel" -- many surface forms, one real meaning underneath,
 with this module as the translator in the middle).
 
@@ -256,7 +256,7 @@ before any mutation, exposed as `X-Cloaker-Body-Hash` for a test harness
 to pin.
 
 What changed: the non-critical side used to be a token gesture -- 0 to 3
-tiny comments/whitespace runs, a few bytes each -- when Andrew's ask was
+tiny comments/whitespace runs, a few bytes each -- when the ask was
 for the same model as header chaff, applied here: deliberately flood
 everything that isn't tracked, so size and hash both vary meaningfully on
 effectively every request, not just technically. `pad_html`/`pad_json`
@@ -302,7 +302,7 @@ sent, repeatedly, with the body's total size still varying as before.
 
 ## Full-Unicode randomization (`core.random_unicode_string`, `egress`'s `randomUnicodeString`)
 
-Andrew's ask: every chameleon method that generates random text should
+The ask: every chameleon method that generates random text should
 draw from the full range Unicode supports up through what UTF-16 can
 represent (U+0000-U+10FFFF, either directly or via a surrogate pair),
 not just ASCII -- applied consistently, not per-module. `lua/cloaker/
@@ -374,7 +374,7 @@ both sides.
 Replaced a pool of 4 complete, fixed User-Agent strings with a generator:
 `profiles.ua_families` declares a small set of real browser/OS
 *families* (Chrome/Windows, Edge/Windows, Chrome/Linux, Chrome/Android,
-Safari/macOS, Safari/iOS, Firefox/Windows+Linux) -- Andrew's "seeded
+Safari/macOS, Safari/iOS, Firefox/Windows+Linux) -- the design's "seeded
 labels." Each family combines its platform label with independently
 randomized version numbers within the range that family's real browser
 actually ships ("randomized version/permutation combinations"): a
@@ -413,7 +413,7 @@ applied to `<title>`: roughly half the time, a combinatorial but still
 plausible title (`profiles.title_bases` x `profiles.title_suffixes` --
 11 bases x 6 suffixes, a meaningfully larger space than the previous 5
 fixed whole strings); the rest of the time, full-Unicode garbage text
-(`core.random_unicode_string`), per Andrew's "rand everything... across
+(`core.random_unicode_string`), per the design's "rand everything... across
 all chameleon methods." Page-title text isn't parsed or depended on by
 anything, the same way a garbage header value isn't, so it's a safe
 place for unrestricted Unicode chaff.
@@ -438,7 +438,7 @@ just Latin). Full regression suite still passes.
 
 ## Meta-tag randomization (`lua/cloaker/meta_chaff.lua`)
 
-Andrew's ask: "meta randomization [in the same method as headers]" --
+The ask: "meta randomization [in the same method as headers]" --
 this is deliberately the exact same tracked/chaff model as
 `header_chaff.lua`, moved from HTTP headers to `<meta>` tags inside
 `<head>`:
@@ -489,7 +489,7 @@ implemented and live-verified.
 
 ### Follow-up: tracking is opt-in, not assumed
 
-Andrew's follow-up ask: "when viewport and charset are not required,
+The follow-up ask: "when viewport and charset are not required,
 those will randomize and resequence too." The original version hardcoded
 `viewport`/`charset` as always-tracked, which meant Cloaker was assuming
 they were required rather than an operator declaring it. Removed
@@ -506,7 +506,7 @@ replaced an existing tag's value. Now, a tag whose name isn't in
 `CLOAKER_META_TRACKED` keeps its real name (so it still reads as, say, a
 `viewport` tag) but has its *value* replaced with a chaff-style value
 (`parse_meta`/`retagged_with_chaff_value` in `meta_chaff.lua`), in
-addition to still being reordered -- matching Andrew's "randomize and
+addition to still being reordered -- matching the design's "randomize and
 resequence too," not resequencing alone.
 
 Documented as a real, deliberate tradeoff rather than a side effect: a
@@ -594,13 +594,13 @@ to SYN-ACK the way option reordering is, since TTL is a general IP-layer
 field present on every packet, not something specific to the handshake.
 
 Originally this drew a fresh value independent of whatever TTL was
-already on the packet. Andrew's follow-up ask was specific: "take the
+already on the packet. The follow-up ask was specific: "take the
 ttl observed in or out and apply [a] randomization filter before passing
 it on" -- i.e. the kernel's own TTL choice for this packet should be the
 *baseline*, perturbed, not discarded. Rewrote `randomize_ttl` accordingly:
 `new_ttl = observed + random[-CLOAKER_TTL_JITTER_MAX, +CLOAKER_TTL_JITTER_MAX]`
 (default jitter 16), clamped into `[CLOAKER_TTL_MIN, CLOAKER_TTL_MAX]`
-(default 32-127, Andrew's range -- stays below 128, the common
+(default 32-127, the chosen range -- stays below 128, the common
 Windows-stack default, so nothing in this band itself reads as an
 anomalously large value). This keeps the same safety property the
 original floor/ceiling design had -- an observed TTL near the floor
@@ -745,7 +745,7 @@ actually differs between connections, not just the label Cloaker prints.
 
 The nginx-side tracked-header/chaff/translation system (above) only
 covers traffic facing the real client and the protected app's own
-backend. Andrew's ask was explicit that this needed to apply on both
+backend. The ask was explicit that this needed to apply on both
 legs `egress` sits on: "things we originated (client applications behind
 the proxy) and things we expect to receive (also expected by the
 applications behind the proxy)." `egress/header_policy.go` is the Go

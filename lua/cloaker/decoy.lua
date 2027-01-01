@@ -1,6 +1,6 @@
 -- Cloaker: the default-landing decoy.
 --
--- Andrew's requirement: the default landing is "an infinitely variable
+-- The requirement: the default landing is "an infinitely variable
 -- state [always a web server but never presenting the same system] --
 -- the only thing that passes through are known shape and formatted
 -- communications which are already known to Cloaker." Until this

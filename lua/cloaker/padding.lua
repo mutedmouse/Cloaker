@@ -4,7 +4,7 @@
 --  1. length jitter: body.lua's chaff flooding already varies the
 --     response's *content* length (CLOAKER_BODY_CHAFF_MAX/BLOCK_BYTES_MAX)
 --     within a bounded band -- "above minimum, below maximum" in
---     Andrew's framing: a floor so the response always contains the
+--     the design's framing: a floor so the response always contains the
 --     real content it needs to, a ceiling so it never grows unbounded.
 --  2. chunk fuzzing (this module): when a response goes out as HTTP/1.1
 --     chunked transfer encoding, vary the *wire* chunk boundaries (the

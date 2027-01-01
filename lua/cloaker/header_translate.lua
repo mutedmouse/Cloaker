@@ -89,7 +89,7 @@ function _M.translate_outbound(headers)
     end
     if value_keys[lname] and value_dict then
       -- Full Unicode here too (see header_chaff.lua's identical note):
-      -- the token is opaque either way, but Andrew's ask was for every
+      -- the token is opaque either way, but the ask was for every
       -- chameleon method to draw from the same wide range consistently,
       -- not just the ones where it visibly matters.
       local wire_value = core.random_unicode_string(24)

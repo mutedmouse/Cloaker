@@ -5,9 +5,9 @@
 // disk, lua/cloaker/cert_pool.lua picks among them at every handshake,
 // and the pool stays static until someone reruns the script and restarts
 // the profile containers. That's "static pools" in the literal sense --
-// Andrew's framing for why this needed to change.
+// the design's framing for why this needed to change.
 //
-// This daemon instead treats the pool like a capped-size room (Andrew's
+// This daemon instead treats the pool like a capped-size room (the design's
 // framing): a fixed number of slots, each holding one cert that can be
 // used up to CLOAKER_CERT_MAX_USES times (see
 // lua/cloaker/cert_pool.lua, which tracks that via an nginx shared dict
@@ -16,7 +16,7 @@
 // cert into a slot the moment it's retired -- event-driven, not polled:
 // cert_pool.lua calls POST /hire?profile=X&slot=N on this daemon the
 // instant it deletes a slot's files, so "cert-retire == queue cert-hire"
-// (Andrew's framing) is a literal, synchronous pipeline, not two
+// (the design's framing) is a literal, synchronous pipeline, not two
 // independent loops that happen to converge eventually. A slow background
 // tick still exists, but purely as a self-heal sweep for anything that
 // call missed (a dropped request, certgen restarting mid-event, a slot
@@ -153,7 +153,7 @@ func issueCert(rk reusableKey, _ string, _ time.Duration) (certPEM, keyPEM []byt
 // timer. lua/cloaker/cert_pool.lua tracks how many times each slot's
 // cert has actually been handed out (via an nginx shared dict, visible
 // across all its worker processes) and deletes that slot's files once it
-// crosses CLOAKER_CERT_MAX_USES -- "retiring" it, in Andrew's framing.
+// crosses CLOAKER_CERT_MAX_USES -- "retiring" it, in the design's terms.
 // certgen's only job per tick is: find any slot whose files are missing
 // (retired, or never issued yet) and "hire" a replacement. Scanning disk
 // state fresh every tick instead of keeping our own bookkeeping also
@@ -184,7 +184,7 @@ func newProfilePool(profile, certRoot string, size int, maxAge time.Duration) *p
 // bulk self-heal sweep below and, more importantly, by the HTTP hire
 // endpoint, which is the primary trigger now: cert_pool.lua calls it the
 // instant it retires a slot, instead of certgen finding out passively on
-// its next tick. "cert-retire == queue cert-hire", in Andrew's framing --
+// its next tick. "cert-retire == queue cert-hire", in the design's terms --
 // retirement itself is the event that drives hiring, not a timer.
 func (p *profilePool) refillSlot(keys []reusableKey, idx int) error {
 	slotDir := filepath.Join(p.poolDir, fmt.Sprintf("%03d", idx))

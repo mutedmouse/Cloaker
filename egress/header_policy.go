@@ -6,7 +6,7 @@
 // required headers mangled while everything else gets chaffed/reordered,
 // and let that backend nominate a header whose real name/value should
 // never appear on the wire at all, round-tripping it back for whoever
-// actually depends on it. Andrew asked for the identical treatment here,
+// actually depends on it. The identical treatment was requested here,
 // with the roles mirrored: the "backend" whose real headers must survive
 // is the application behind Cloaker that's *using* this gateway as its
 // outbound proxy (egress's client), and the "wire" side anything gets

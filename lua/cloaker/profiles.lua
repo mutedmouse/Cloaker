@@ -267,7 +267,7 @@ _M.ua_families = {
 
 -- A handful of complete, real-world, currently-plausible User-Agent
 -- strings, used verbatim (not generated) for useragent.lua's "literal"
--- mode -- Andrew's "periodic legitimate" ask: some fraction of requests
+-- mode -- the design's "periodic legitimate" ask: some fraction of requests
 -- should carry a UA that's byte-identical to something a real, specific,
 -- publicly common browser install actually sends, rather than always a
 -- plausible-but-synthetic generated one. Defeats a detector keyed on "is

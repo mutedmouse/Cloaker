@@ -19,7 +19,7 @@
 -- curve, CN/SAN, and validity window all feed into JARM/JA4S/manual
 -- inspection fingerprints, so vary all of them (certgen does).
 --
--- Retirement model (Andrew's framing): each slot can be used "up to"
+-- Retirement model (the design's framing): each slot can be used "up to"
 -- CLOAKER_CERT_MAX_USES times before it's retired, at which point a
 -- replacement is "hired" to fill its seat. This module owns the retiring
 -- half -- it tracks per-slot use counts in an nginx shared dict (atomic
@@ -28,7 +28,7 @@
 -- files once its count is reached. certgen/ owns the hiring half, and the
 -- two are wired together as a direct event, not two independent polling
 -- loops that happen to converge eventually ("cert-retire == queue
--- cert-hire", Andrew's framing): the instant this module retires a slot,
+-- cert-hire", the design's framing): the instant this module retires a slot,
 -- it fires an async POST /hire?profile=X&slot=N at certgen (see
 -- trigger_hire below and certgen/main.go's serveHireEndpoint), which
 -- mints the replacement right away. certgen's own tick loop still exists,

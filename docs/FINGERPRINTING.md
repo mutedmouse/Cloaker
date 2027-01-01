@@ -127,7 +127,7 @@ worker deletes the slot's cert/key files and resets its counter.
 
 Retirement and hiring are wired together as a direct event, not two
 independent polling loops that happen to converge eventually --
-"cert-retire == queue cert-hire", in Andrew's framing. The instant a
+"cert-retire == queue cert-hire", in the design's terms. The instant a
 worker retires a slot, it fires an async `POST /hire?profile=X&slot=N` at
 `certgen`'s internal HTTP endpoint (`certgen:8090`, never exposed to the
 host), which mints the replacement immediately; `certgen`'s own tick

@@ -44,7 +44,7 @@ TTL randomization -- its own safety model:
     mangled port's egress), independent of the SYN-ACK-only option
     reordering above -- TTL is a general IP-layer field present on every
     packet, not something specific to the handshake.
-  - Andrew's ask, specifically: "take the ttl observed in or out and
+  - The ask, specifically: "take the ttl observed in or out and
     apply [a] randomization filter before passing it on" -- i.e. don't
     draw a value independent of what's actually on the packet; perturb
     the TTL the kernel *already chose* for this packet. This matters for
@@ -57,7 +57,7 @@ TTL randomization -- its own safety model:
     packet's actual path looks like.
   - CLOAKER_TTL_JITTER_MAX (default 16): new_ttl = observed +
     random[-jitter, +jitter], then clamped into [CLOAKER_TTL_MIN,
-    CLOAKER_TTL_MAX] (default 32-127 -- Andrew's range; stays below 128,
+    CLOAKER_TTL_MAX] (default 32-127 -- the chosen range; stays below 128,
     the common Windows-stack default, so nothing in this band reads as
     an anomalously large value). The clamp is what protects delivery: an
     observed TTL near the floor plus a large negative jitter could

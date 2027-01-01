@@ -217,7 +217,7 @@ func relayOverFreshUTLSConn(req *http.Request, sniHost, targetHostPort string, c
 	// ("GET /path HTTP/1.1" + Host header); that's exactly what the real
 	// destination expects, so just forward the request as-is -- after
 	// tracked-header preservation, chaff, and key/value translation (see
-	// header_policy.go): this is "things we originated," in Andrew's
+	// header_policy.go): this is "things we originated," in the design's terms
 	// framing, hidden/chaffed from the real destination's view.
 	prepareOutbound(req, sniHost, helloID, osName)
 	if err := writeRequestShuffled(uConn, req); err != nil {
