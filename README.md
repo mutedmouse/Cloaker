@@ -81,9 +81,40 @@ Verified against local stand-in servers and the bundled demo app, with packet
 captures where a claim is about the wire; not against third-party sites. See
 `docs/LIMITATIONS.md` before relying on any single control.
 
-## License
+## License & Usage Terms
 
-Source-available, not open source: the Source-Available Non-Commercial + No
-Capture License (NC-MITNC-1.1) in `LICENSE`, with the mandatory propagation notice in `NOTICE`. Free for FOSS projects and
-non-commercial research; commercial use, closed-source use and AI/ML use need
-a separate written license from the copyright holder.
+This repository is Source-Available and governed by the Non-Commercial + No
+Capture License (LicenseRef-NC-MITNC-1.1). See the `LICENSE` and `NOTICE` files
+for the full legal terms.
+
+### Permitted Uses
+
+- **Free and Open Source Software (FOSS):** permitted in public FOSS projects,
+  provided the entire derivative work remains open source under an OSI-approved
+  license (or this license) with all upstream restrictions intact.
+- **Non-Commercial Research:** permitted for academic, educational and
+  independent research not directed toward commercial advantage or monetary
+  compensation.
+
+### Strictly Prohibited Without Written Authorization
+
+- **Commercial Use:** business operations, paid or ad-supported SaaS/hosted
+  services, or revenue-generating products.
+- **Closed-Source / Proprietary Software:** incorporating this work into
+  source-withheld or proprietary applications.
+- **AI & ML Pipelines:** training, fine-tuning, distillation, synthetic dataset
+  generation, retrieval-augmented generation (RAG), embeddings, automated
+  evaluation/benchmarking, model enhancement, or live AI inference pipelines.
+- **Excluded Controlled Groups ("No Capture"):** no rights (including viewing,
+  scraping, crawling, or text and data mining) are granted to organizations
+  that train foundation models on public works while imposing asymmetric
+  research restrictions or gating frontier capabilities. All TDM rights are
+  expressly reserved under EU Directive 2019/790 Art. 4(3).
+
+### Requesting a Commercial or Proprietary License
+
+To request written authorization for commercial, closed-source, or AI pipeline
+usage:
+
+1. Open a Commercial License Inquiry issue directly in this repository, or
+2. Contact the copyright holder, Andrew Quill (GitHub: [mutedmouse](https://github.com/mutedmouse)).
