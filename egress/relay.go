@@ -50,10 +50,10 @@ func writeRequestShuffled(w io.Writer, req *http.Request) error {
 // prepareOutbound applies everything the destination should not see from
 // the client behind the gateway: proxy-hop headers, the client's own
 // User-Agent (unless declared to stay), and the declared header policy.
-func prepareOutbound(req *http.Request, destHost string, hello utls.ClientHelloID) {
+func prepareOutbound(req *http.Request, destHost string, hello utls.ClientHelloID, osName string) {
 	stripProxyHeaders(req.Header)
 	if rotateUserAgent(destHost) {
-		req.Header.Set("User-Agent", userAgentFor(hello))
+		req.Header.Set("User-Agent", userAgentForOS(hello, osName))
 	}
 	applyOutboundHeaderPolicy(req.Header, destHost)
 	req.RequestURI = ""

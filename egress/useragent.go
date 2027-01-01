@@ -26,30 +26,41 @@ func leadingInt(s string) int {
 
 func pick(list []string) string { return list[rand.Intn(len(list))] }
 
-func chromeUA(major int) string {
-	platform := pick([]string{
-		"Windows NT 10.0; Win64; x64",
-		"Macintosh; Intel Mac OS X 10_15_7",
-		"X11; Linux x86_64",
-	})
+// uaPlatform returns the platform token for a chosen OS profile, or a random
+// one when osName is empty (no OS profile in use).
+func uaPlatform(osName string, mac string) string {
+	switch osName {
+	case "windows":
+		return "Windows NT 10.0; Win64; x64"
+	case "macos":
+		return mac
+	case "linux":
+		return "X11; Linux x86_64"
+	}
+	return pick([]string{"Windows NT 10.0; Win64; x64", mac, "X11; Linux x86_64"})
+}
+
+func chromeUA(major int, osName string) string {
+	platform := uaPlatform(osName, "Macintosh; Intel Mac OS X 10_15_7")
 	return fmt.Sprintf("Mozilla/5.0 (%s) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%d.0.%d.%d Safari/537.36",
 		platform, major, 4000+rand.Intn(3500), rand.Intn(200))
 }
 
 // userAgentFor builds a User-Agent consistent with the ClientHello family
 // and version the gateway is about to present.
-func userAgentFor(id utls.ClientHelloID) string {
+func userAgentFor(id utls.ClientHelloID) string { return userAgentForOS(id, "") }
+
+// userAgentForOS is userAgentFor with the operating system fixed, so the
+// User-Agent agrees with the TCP/IP fingerprint chosen for the same
+// connection. An empty osName picks a platform at random.
+func userAgentForOS(id utls.ClientHelloID, osName string) string {
 	major := leadingInt(id.Version)
 	switch id.Client {
 	case "Firefox":
-		platform := pick([]string{
-			"Windows NT 10.0; Win64; x64",
-			"Macintosh; Intel Mac OS X 10.15",
-			"X11; Linux x86_64",
-		})
+		platform := uaPlatform(osName, "Macintosh; Intel Mac OS X 10.15")
 		return fmt.Sprintf("Mozilla/5.0 (%s; rv:%d.0) Gecko/20100101 Firefox/%d.0", platform, major, major)
 	case "Edge":
-		return fmt.Sprintf("%s Edg/%d.0.%d.%d", chromeUA(major), major, 1000+rand.Intn(1500), rand.Intn(100))
+		return fmt.Sprintf("%s Edg/%d.0.%d.%d", chromeUA(major, osName), major, 1000+rand.Intn(1500), rand.Intn(100))
 	case "iOS":
 		osv := strings.ReplaceAll(id.Version, ".", "_")
 		return fmt.Sprintf("Mozilla/5.0 (iPhone; CPU iPhone OS %s like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/%s Mobile/15E148 Safari/604.1", osv, id.Version)
@@ -58,10 +69,10 @@ func userAgentFor(id utls.ClientHelloID) string {
 	case "Android":
 		return fmt.Sprintf("okhttp/4.%d.%d", 9+rand.Intn(4), rand.Intn(3))
 	case "Chrome":
-		return chromeUA(major)
+		return chromeUA(major, osName)
 	}
 	// 360 / QQ browsers and anything unknown: Chromium-based.
-	return chromeUA(100 + rand.Intn(34))
+	return chromeUA(100+rand.Intn(34), osName)
 }
 
 // rotateUserAgent reports whether the client's own User-Agent should be

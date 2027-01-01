@@ -104,8 +104,28 @@ What the destination then sees instead of the tool:
   65535 with scale 0 to 7; `CLOAKER_EGRESS_WINDOW=keep` to disable). The
   buffer is raised to 4 MB once connected so downloads are not throttled
   by the small startup value, which is not benchmarked on a high-latency
-  link. TCP option *order* is fixed by the kernel here; only the inbound
-  `ja4t-mangler` reorders it.
+  link. TCP option *order* stays the kernel's (Linux) unless you turn on
+  the OS profiles below.
+* **OS profiles (opt-in).** A Windows UA on a Linux-ordered SYN is a
+  contradiction a passive fingerprinter can spot. With
+  `CLOAKER_EGRESS_OSPROFILE=on` and the `tcp-shape` sidecar
+  (`docker compose --profile osprofile up`), each outbound connection
+  presents one OS end to end: the gateway picks windows, macos or linux
+  (constrained by the browser the ClientHello claims: Safari and iOS are
+  always macos), then the UA platform, the initial TTL (128 for Windows,
+  64 otherwise, minus up to 7) and the SYN option layout all agree:
+  Windows `MSS, NOP, WS, NOP, NOP, SACK`; macOS `MSS, NOP, WS, NOP, NOP,
+  TS, SACK, EOL`; Linux is the kernel's own `MSS, SACK, TS, NOP, WS`. The
+  gateway tells the sidecar which layout by setting a DSCP code on the
+  socket before `connect()`; the sidecar (`tcpfp/tcp_shape.py`, an NFQUEUE
+  daemon in egress's network namespace) rewrites the SYN and clears the
+  code, so it never reaches the wire. Option *values* are never changed;
+  the only removal is the timestamp option for the Windows layout, which is
+  safe because timestamps are only used if the peer echoes them. Leave the
+  profiles off unless the sidecar is running, or the DSCP code leaks.
+  Residual differences: window-scale and window come from the kernel's
+  receive buffer (scale 7, window 65535 here), not a real Windows 8 or
+  macOS 6, and the MSS is whatever the path gives.
 * Still tool-shaped: `Accept: */*` and `Accept-Encoding: identity` are
   left alone, because changing the encoding would break clients that
   cannot decode it.

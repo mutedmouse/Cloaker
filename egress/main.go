@@ -159,13 +159,14 @@ func handleConnect(ca *certAuthority, w http.ResponseWriter, r *http.Request) {
 }
 
 func relayOverFreshUTLSConn(req *http.Request, sniHost, targetHostPort string, clientSide io.Writer) error {
-	rawConn, err := dialMasked(targetHostPort, 10*time.Second)
+	helloID := randomBaseHello()
+	osName := pickOS(helloID)
+	rawConn, err := dialMasked(targetHostPort, 10*time.Second, osName)
 	if err != nil {
 		return err
 	}
 	defer rawConn.Close()
 
-	helloID := randomBaseHello()
 	uConn := utls.UClient(rawConn, &utls.Config{ServerName: sniHost}, utls.HelloCustom)
 	defer uConn.Close()
 
@@ -218,7 +219,7 @@ func relayOverFreshUTLSConn(req *http.Request, sniHost, targetHostPort string, c
 	// tracked-header preservation, chaff, and key/value translation (see
 	// header_policy.go): this is "things we originated," in Andrew's
 	// framing, hidden/chaffed from the real destination's view.
-	prepareOutbound(req, sniHost, helloID)
+	prepareOutbound(req, sniHost, helloID, osName)
 	if err := writeRequestShuffled(uConn, req); err != nil {
 		return err
 	}
@@ -281,9 +282,11 @@ func handlePlainForward(w http.ResponseWriter, r *http.Request) {
 	outReq := r.Clone(r.Context())
 	removeHopByHopHeaders(outReq.Header)
 	outReq.Header.Set("Connection", "close")
-	prepareOutbound(outReq, host, randomBaseHello())
+	hello := randomBaseHello()
+	osName := pickOS(hello)
+	prepareOutbound(outReq, host, hello, osName)
 
-	conn, err := dialMasked(net.JoinHostPort(host, port), 10*time.Second)
+	conn, err := dialMasked(net.JoinHostPort(host, port), 10*time.Second, osName)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return

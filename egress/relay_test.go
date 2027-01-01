@@ -49,7 +49,7 @@ func TestPrepareOutboundMasksClientAndKeepsDeclared(t *testing.T) {
 	req.Header.Set("User-Agent", "Wget/1.21.4")
 	req.Header.Set("Proxy-Connection", "Keep-Alive")
 	req.Header.Set("X-My-Client", "laptop-7")
-	prepareOutbound(req, "example.com", utls.HelloChrome_133)
+	prepareOutbound(req, "example.com", utls.HelloChrome_133, "")
 
 	if req.Header.Get("Proxy-Connection") != "" {
 		t.Fatal("proxy-hop header reached the destination")
@@ -72,7 +72,7 @@ func TestUserAgentKeptWhenPinnedOrDeclared(t *testing.T) {
 		writeManifest(t, manifest)
 		req, _ := http.NewRequest("GET", "https://example.com/x", nil)
 		req.Header.Set("User-Agent", "MyClient/9")
-		prepareOutbound(req, "example.com", utls.HelloChrome_133)
+		prepareOutbound(req, "example.com", utls.HelloChrome_133, "")
 		if req.Header.Get("User-Agent") != "MyClient/9" {
 			t.Fatalf("%s: UA rewritten: %q", name, req.Header.Get("User-Agent"))
 		}
@@ -81,7 +81,7 @@ func TestUserAgentKeptWhenPinnedOrDeclared(t *testing.T) {
 	t.Setenv("CLOAKER_EGRESS_UA", "keep")
 	req, _ := http.NewRequest("GET", "https://example.com/x", nil)
 	req.Header.Set("User-Agent", "MyClient/9")
-	prepareOutbound(req, "example.com", utls.HelloChrome_133)
+	prepareOutbound(req, "example.com", utls.HelloChrome_133, "")
 	if req.Header.Get("User-Agent") != "MyClient/9" {
 		t.Fatal("CLOAKER_EGRESS_UA=keep ignored")
 	}
@@ -123,7 +123,7 @@ func TestRandomTTLRangeAndOverrides(t *testing.T) {
 	t.Setenv("CLOAKER_EGRESS_TTL", "")
 	seen := map[int]bool{}
 	for i := 0; i < 400; i++ {
-		ttl, ok := randomTTL()
+		ttl, ok := randomTTL("")
 		if !ok || !((ttl >= 57 && ttl <= 64) || (ttl >= 121 && ttl <= 128)) {
 			t.Fatalf("ttl %d (ok=%v) outside expected ranges", ttl, ok)
 		}
@@ -133,11 +133,50 @@ func TestRandomTTLRangeAndOverrides(t *testing.T) {
 		t.Fatalf("only %d distinct TTLs in 400 draws", len(seen))
 	}
 	t.Setenv("CLOAKER_EGRESS_TTL", "keep")
-	if _, ok := randomTTL(); ok {
+	if _, ok := randomTTL(""); ok {
 		t.Fatal("keep should leave the kernel default")
 	}
 	t.Setenv("CLOAKER_EGRESS_TTL", "77")
-	if ttl, ok := randomTTL(); !ok || ttl != 77 {
+	if ttl, ok := randomTTL(""); !ok || ttl != 77 {
 		t.Fatalf("pin failed: %d %v", ttl, ok)
+	}
+}
+
+func TestOSProfileKeepsUserAgentTTLAndMarkerTogether(t *testing.T) {
+	t.Setenv("CLOAKER_EGRESS_OSPROFILE", "on")
+	t.Setenv("CLOAKER_EGRESS_TTL", "")
+	for i := 0; i < 200; i++ {
+		id := randomBaseHello()
+		name := pickOS(id)
+		if name == "" {
+			t.Fatal("profiles enabled but no OS picked")
+		}
+		ua := userAgentForOS(id, name)
+		switch name {
+		case "windows":
+			if strings.Contains(ua, "Macintosh") || strings.Contains(ua, "X11") {
+				t.Fatalf("windows profile with UA %q", ua)
+			}
+		case "macos":
+			if strings.Contains(ua, "Windows") || strings.Contains(ua, "X11") {
+				t.Fatalf("macos profile with UA %q", ua)
+			}
+		case "linux":
+			if strings.Contains(ua, "Windows") || strings.Contains(ua, "Macintosh") {
+				t.Fatalf("linux profile with UA %q", ua)
+			}
+		}
+		if (id.Client == "Safari" || id.Client == "iOS") && name != "macos" {
+			t.Fatalf("%s hello got %s", id.Client, name)
+		}
+		ttl, _ := randomTTL(name)
+		base := osProfiles[name].ttlBase
+		if ttl > base || ttl < base-7 {
+			t.Fatalf("%s ttl %d outside %d-7..%d", name, ttl, base, base)
+		}
+	}
+	t.Setenv("CLOAKER_EGRESS_OSPROFILE", "")
+	if pickOS(utls.HelloChrome_133) != "" {
+		t.Fatal("profiles should be off by default")
 	}
 }

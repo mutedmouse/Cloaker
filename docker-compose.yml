@@ -213,7 +213,27 @@ services:
     build: ./egress
     volumes:
       - egress-ca:/etc/cloaker/egress-ca
+    environment:
+      # Set to "on" together with the tcp-shape sidecar below (profile
+      # "osprofile"): each outbound connection then presents one OS --
+      # User-Agent, TTL and SYN option layout agree. Leave off otherwise:
+      # the SYN carries a DSCP marker that only the sidecar clears.
+      - CLOAKER_EGRESS_OSPROFILE=${CLOAKER_EGRESS_OSPROFILE:-}
     networks: [cloaker]
+
+  # Rewrites egress's outgoing SYNs to the OS layout the gateway chose (see
+  # tcpfp/tcp_shape.py). Privileged NFQUEUE sidecar sharing egress's network
+  # namespace. Off unless started with `--profile osprofile`, and only useful
+  # with CLOAKER_EGRESS_OSPROFILE=on.
+  tcp-shape:
+    build: ./tcpfp
+    profiles: ["osprofile"]
+    network_mode: "service:egress"
+    entrypoint: ["/app/tcp_shape_entrypoint.sh"]
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    depends_on: [egress]
 
 networks:
   cloaker:
