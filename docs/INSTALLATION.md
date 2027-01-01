@@ -21,6 +21,13 @@ curl -vk https://localhost:8443/        # self-signed: -k is expected
 docker compose down
 ```
 
+If the sidecar image cannot build in your environment (see "Building behind a
+TLS-intercepting proxy" below), start everything else:
+
+```bash
+docker compose up -d --build certgen demo-backend camouflage profile-a profile-b profile-c stream-router egress
+```
+
 The demo runs a bundled backend, the three TLS profiles, the L4 router, the
 certificate pool daemon, the inbound TCP sidecar and the egress gateway (not
 published to the host). The first `up` waits for the certificate pool to fill
@@ -54,7 +61,7 @@ never reaches your app.
 | Component | Enable | Needs |
 |---|---|---|
 | Inbound TCP option order and TTL | `docker compose --profile ja4t up -d` (deploy stack; on by default in the demo) | Linux, `NET_ADMIN`, `NET_RAW` |
-| Secret-path SSH bridge | `gateway/gen.sh gateway/state HOST:PORT`, then `docker compose --profile gateway up -d` | Your sshd; see `GATEWAY.md` |
+| Secret-path SSH bridge | `gateway/gen.sh gateway/state gateway-bridge:9000`, then `CLOAKER_GATEWAY_TARGET=HOST:PORT docker compose --profile gateway up -d gateway-bridge` | Your sshd; see `GATEWAY.md` and `EXAMPLES.md` |
 | Egress OS profiles | `CLOAKER_EGRESS_OSPROFILE=on docker compose --profile osprofile up -d` | Linux, `NET_ADMIN`; see `EGRESS.md` |
 | Publish the egress gateway | Add `ports: ["127.0.0.1:8888:8888"]` to the `egress` service in an override file | Only on an interface you control |
 
