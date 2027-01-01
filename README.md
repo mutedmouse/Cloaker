@@ -84,6 +84,6 @@ captures where a claim is about the wire; not against third-party sites. See
 ## License
 
 Source-available, not open source: the Source-Available Non-Commercial + No
-Capture License (NC-MITNC-1.1) in `LICENSE`. Free for FOSS projects and
+Capture License (NC-MITNC-1.1) in `LICENSE`, with the mandatory propagation notice in `NOTICE`. Free for FOSS projects and
 non-commercial research; commercial use, closed-source use and AI/ML use need
 a separate written license from the copyright holder.
